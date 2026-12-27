@@ -1455,6 +1455,7 @@ function randomCode(len = 6) {
   return c;
 }
 let peerLabel = null, peerAv = null;
+let joinTimeout = null;
 const outbox = [];
 function flushOutbox() {
   while (outbox.length && conn && conn.open) conn.send(outbox.shift());
@@ -1485,6 +1486,7 @@ function setupConn(c) {
   }
   conn = c;
   conn.on("open", () => {
+    clearTimeout(joinTimeout);
     reconnectTries = 0;
     setStatusText("Conectado ✅");
     $("lobby").style.display = "none";
@@ -1653,7 +1655,17 @@ function isNetworkErr(t) {
 }
 
 /* anfitrião */
+/* sala nova: limpa o que era de outra sala (mensagens, foto e nome do outro lado) */
+function resetIfNewRoom(code) {
+  let last = null;
+  try { last = localStorage.getItem("conversa-last-room"); } catch (e) {}
+  if (last === code) return;
+  messagesEl.querySelectorAll(':scope > .msg, :scope > .sys').forEach(el => el.remove());
+  peerLabel = null; peerAv = null; lastRoomMsg = null; unreadRoom = 0;
+  try { localStorage.setItem("conversa-last-room", code); } catch (e) {}
+}
 function startHost(code) {
+  resetIfNewRoom(code);
   roomCode = code; isHost = true; sessionActive = true; reconnectTries = 0;
   saveSession();
   openHostPeer();
@@ -1690,6 +1702,7 @@ function openHostPeer() {
 
 /* convidado */
 function startGuest(code) {
+  resetIfNewRoom(code);
   roomCode = code; isHost = false; sessionActive = true; reconnectTries = 0;
   saveSession();
   openGuestPeer();
@@ -1809,6 +1822,16 @@ $("joinBtn").onclick = () => {
   startGuest(code);
   openChat("room");
   $("lobby").style.display = "none";
+  setHeader("Sala " + code, null, "Conectando...");
+  /* se não conectar em 15s, avisa em vez de ficar parado */
+  clearTimeout(joinTimeout);
+  joinTimeout = setTimeout(() => {
+    if (!conn || !conn.open) {
+      setStatusText("Não consegui conectar");
+      setHeader("Sala " + code, null, "Sem conexão");
+      toast("Não conectou. Confere se a outra pessoa está com a sala aberta. Se abriu pelo Instagram, tenta pelo Chrome.");
+    }
+  }, 15000);
 };
 
 /* ===== EXIBIÇÃO ===== */
