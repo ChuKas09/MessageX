@@ -1116,6 +1116,7 @@ h1,h2,h3,button:not(#messages *),label:not(#messages *),#peerName,#emptyPeerName
       <input id="customCodeInput" placeholder="Código (opcional, 8 a 10 letras)" maxlength="10" autocomplete="off">
       <small>Deixe vazio para criar um código automático.</small>
       <button type="button" id="createBtn">Criar sala</button>
+      <button type="button" id="genLinkBtn" class="sec">🔗 Gerar link</button>
     </div>
     <div data-page="entrar" hidden>
       <input id="codeInput" placeholder="Código da sala" maxlength="10" autocomplete="off">
@@ -1775,6 +1776,26 @@ $("createBtn").onclick = () => {
     catch (e) { prompt("Copie o link da sala:", shareUrl); }
   };
   toast("Sala criada! Toca no código aqui em cima pra copiar o link.");
+};
+
+/* ===== LINK DE ENTRADA ALEATÓRIO ===== */
+function genRandomLinkCode() {
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => letters[b % 26]).join("");
+}
+$("genLinkBtn").onclick = async () => {
+  $("customCodeInput").value = genRandomLinkCode();
+  $("createBtn").click();
+  if (!roomCode) return;
+  const url = `${location.origin}${location.pathname}?sala=${roomCode}`;
+  if (navigator.share) {
+    try { await navigator.share({ title: "MessageX", text: "Entra na minha conversa:", url }); return; }
+    catch (e) { /* cancelou ou não suportado: segue com o botão de copiar */ }
+  }
+  try { await navigator.clipboard.writeText(url); toast("Link copiado ✅ Manda pra pessoa"); }
+  catch (e) { prompt("Copie e mande esse link:", url); }
 };
 
 $("joinBtn").onclick = () => {
@@ -4530,6 +4551,14 @@ $("form").onsubmit = e => {
 const salaParam = normalizeRoomCode(new URLSearchParams(location.search).get("sala") || "");
 if (salaParam) {
   $("codeInput").value = salaParam;
+  const sess = typeof loadSession === "function" ? loadSession() : null;
+  if (!sess) {
+    /* abriu pelo link: entra direto na sala */
+    setTimeout(() => {
+      $("joinBtn").click();
+      history.replaceState(null, "", location.pathname);
+    }, 200);
+  }
 }
 $("emptyPeer").addEventListener("click", openHistory);
 $("emptyPeerBtn").addEventListener("click", e => { e.stopPropagation(); openHistory(); });
