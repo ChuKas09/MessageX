@@ -3342,7 +3342,8 @@ async function handleAiTrigger(promptText, originId, requestedBy, replyCtx) {
   showTyping("N.Y.X.");
   try {
     const answer = await askGemini(promptText, originId, replyCtx && replyCtx.id);
-    if (promptText.includes("[MENCAO]") && /^\W*SIL[EÊ]NCIO/i.test(answer)) return;
+    /* se a resposta for só SILÊNCIO, não mostra nada (em qualquer caso, inclusive resposta a uma mensagem dela) */
+    if (/^\W*SIL[EÊ]NCIO\W*$/i.test(String(answer).trim())) return;
     const aiId = newId();
     seenIds.add(aiId);
     const cleanPrompt = promptText.replace("[MENCAO] ", "").replace(/^Contexto da mensagem respondida:.*?\nPergunta:\s*/s, "");
