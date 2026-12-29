@@ -1362,6 +1362,15 @@ window.addEventListener("popstate", () => {
 history.pushState({ root: 1 }, "");
 
 const PREFIX = "conversa-";
+/* ICE: STUNs extras (Google + Cloudflare) mantendo o TURN público padrão do PeerJS,
+   que seria perdido se a config fosse sobrescrita só com STUN */
+const PEER_CONFIG = { config: { iceServers: [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" },
+  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "turn:0.peerjs.com:3478", username: "peerjs", credential: "peerjsp" }
+] } };
 const MAX_MB = 15;
 const CHUNK = 50000;
 let peer = null, conn = null, myName = "Anônimo", isHost = false, myAvatar = null;
@@ -1474,40 +1483,77 @@ function deviceToken() {
   try { let t = localStorage.getItem("conversa-device"); if (!t) { t = newId(); localStorage.setItem("conversa-device", t); } return t; } catch (e) { return myId; }
 }
 function setupConn(c) {
+  let tk = null;
   if (isHost) {
-    const key = "conversa-guest-" + roomCode, tk = (c.metadata && c.metadata.token) || c.peer;
-    let saved = null;
-    try { saved = localStorage.getItem(key); } catch (e) {}
-    if (saved && saved !== tk) {
-      c.on("open", () => { c.send({ type: "full" }); setTimeout(() => c.close(), 500); });
+    const key = "conversa-guest-" + roomCode;
+    tk = (c.metadata && c.metadata.token) || c.peer;
+    /* trava inteligente: token novo (ex.: navegador do Instagram que não guardou
+       a identidade, ou troca pra Chrome) só é recusado se já houver um convidado
+       REALMENTE conectado com outro token. Sala livre = o novo token assume. */
+    const ocupado = !!(conn && conn.open && conn._guestToken && conn._guestToken !== tk);
+    if (ocupado) {
+      c.on("open", () => { try { c.send({ type: "full" }); } catch (e) {} setTimeout(() => { try { c.close(); } catch (e) {} }, 500); });
+      setTimeout(() => { if (!c.open) { try { c.close(); } catch (e) {} } }, 12000);
       return;
     }
     try { localStorage.setItem(key, tk); } catch (e) {}
   }
+  const anterior = conn;
   conn = c;
-  conn.on("open", () => {
+  if (tk) c._guestToken = tk;
+  if (anterior && anterior !== c && !anterior.open) { try { anterior.close(); } catch (e) {} }
+  /* tentativa que nunca abre (negociação ICE travada) não pode bloquear a próxima:
+     guest tenta de novo em ~8s; host libera a referência em ~12s */
+  clearTimeout(connAttemptTimer);
+  connAttemptTimer = setTimeout(() => {
+    if (conn !== c || c.open) return;
+    conn = null;
+    if (sessionActive) {
+      if (isHost) setStatusText("Aguardando a outra pessoa...");
+      else scheduleGuestRetry("negociando");
+    }
+    try { c.close(); } catch (e) {}
+  }, isHost ? 12000 : 8000);
+  c.on("open", () => {
+    if (conn !== c) return;
+    clearTimeout(connAttemptTimer);
     clearTimeout(joinTimeout);
     reconnectTries = 0;
+    guestAttempts = 0;
+    guestDeadline = 0;
+    guestRetryPending = false;
     setStatusText("Conectado ✅");
     $("lobby").style.display = "none";
     send({ type: "profile", name: myName, avatar: myAvatar });
     if (isHost) send({ type: "layout", cfg: getChatLayout() });
     flushOutbox();
     setHeader(peerLabel || "Outra pessoa", peerAv, "Online agora");
+    if (anterior && anterior !== c && anterior.open) { try { anterior.close(); } catch (e) {} }
   });
   c.on("data", d => {
     if (conn !== c) return;
-    if (d && d.type === "full" && !isHost) { clearSession(); showLobby(); setStatusText("Essa sala já está ocupada"); c.close(); return; }
+    if (d && d.type === "full" && !isHost) {
+      clearSession(); showLobby();
+      setStatusText("Sala ocupada — já tem duas pessoas conversando");
+      setHeader("Sala " + roomCode, null, "Sala ocupada");
+      toast("Sala ocupada — já tem duas pessoas conversando nela.");
+      try { c.close(); } catch (e) {}
+      return;
+    }
     handleData(d);
   });
   c.on("close", () => {
     if (conn !== c) return;
+    clearTimeout(connAttemptTimer);
     conn = null;
     if (!sessionActive) return;
     if (isHost) setStatusText("Aguardando a outra pessoa...");
-    else scheduleGuestRetry("Conexão caiu, reconectando");
+    else { guestDeadline = Date.now() + 60000; scheduleGuestRetry("caiu"); }
   });
-  conn.on("error", () => {});
+  c.on("error", () => {
+    if (conn !== c || c.open || isHost || !sessionActive) return;
+    scheduleGuestRetry("negociando");
+  });
 }
 
 /* ===== LISTA DE CONVERSAS ===== */
@@ -1627,11 +1673,25 @@ let roomCode = "";
 let sessionActive = false;
 let reconnectTries = 0;
 let reconnectTimer = null;
+let connAttemptTimer = null;
+let peerOpenTimer = null;
+let guestDeadline = 0;
+let guestAttempts = 0;
+let guestStage = "procurando";
+let guestRetryPending = false;
 
 function setStatusText(t) {
   statusEl.textContent = t;
   const m = document.getElementById("lobbyMsg");
   if (m) m.textContent = t;
+}
+/* status da conexão também no subtítulo do cabeçalho, enquanto não conecta */
+function setConnStatus(t) {
+  setStatusText(t);
+  if (roomCode && !(conn && conn.open) && typeof currentChatKey !== "undefined" && currentChatKey === "room") {
+    const sub = document.getElementById("peerSub");
+    if (sub) sub.textContent = t;
+  }
 }
 function showLobby() { $("lobby").style.display = ""; }
 function saveSession() {
@@ -1640,6 +1700,10 @@ function saveSession() {
 function clearSession() {
   sessionActive = false;
   clearTimeout(reconnectTimer);
+  clearTimeout(connAttemptTimer);
+  clearTimeout(peerOpenTimer);
+  guestRetryPending = false;
+  guestDeadline = 0;
   try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
 }
 function loadSession() {
@@ -1672,17 +1736,29 @@ function startHost(code) {
 }
 function openHostPeer() {
   if (peer && !peer.destroyed) { try { peer.destroy(); } catch (e) {} }
-  peer = new Peer(PREFIX + roomCode);
-  peer.on("open", () => {
+  const p = new Peer(PREFIX + roomCode, PEER_CONFIG);
+  peer = p;
+  clearTimeout(peerOpenTimer);
+  peerOpenTimer = setTimeout(() => {
+    if (peer === p && !p.open && sessionActive && isHost) {
+      setStatusText("Sem conexão, tentando de novo...");
+      openHostPeer();
+    }
+  }, 10000);
+  p.on("open", () => {
+    if (peer !== p) return;
+    clearTimeout(peerOpenTimer);
     reconnectTries = 0;
     if (!conn || !conn.open) setStatusText("Aguardando a outra pessoa...");
   });
-  peer.on("connection", setupConn);
-  peer.on("disconnected", () => {
+  p.on("connection", c => { if (peer === p) setupConn(c); });
+  p.on("disconnected", () => {
+    if (peer !== p) return;
     setStatusText("Reconectando ao servidor...");
-    try { peer.reconnect(); } catch (e) {}
+    try { p.reconnect(); } catch (e) {}
   });
-  peer.on("error", e => {
+  p.on("error", e => {
+    if (peer !== p) return;
     if (e.type === "unavailable-id") {
       /* o código ainda tá preso numa conexão antiga (ex.: a página foi recarregada) */
       if (reconnectTries++ < 40) {
@@ -1704,43 +1780,95 @@ function openHostPeer() {
 function startGuest(code) {
   resetIfNewRoom(code);
   roomCode = code; isHost = false; sessionActive = true; reconnectTries = 0;
+  guestAttempts = 0; guestStage = "procurando"; guestRetryPending = false;
+  guestDeadline = Date.now() + 60000;
   saveSession();
+  setConnStatus("Procurando a sala...");
   openGuestPeer();
 }
 function openGuestPeer() {
   if (peer && !peer.destroyed) { try { peer.destroy(); } catch (e) {} }
-  peer = new Peer();
-  peer.on("open", () => connectToHost());
-  peer.on("disconnected", () => {
-    setStatusText("Reconectando ao servidor...");
-    try { peer.reconnect(); } catch (e) {}
+  const p = new Peer(PEER_CONFIG);
+  peer = p;
+  clearTimeout(peerOpenTimer);
+  peerOpenTimer = setTimeout(() => {
+    if (peer === p && !p.open && sessionActive && !isHost) scheduleGuestRetry("rede");
+  }, 8000);
+  p.on("open", () => { if (peer === p) { clearTimeout(peerOpenTimer); connectToHost(); } });
+  p.on("disconnected", () => {
+    if (peer !== p || !sessionActive) return;
+    setConnStatus("Reconectando ao servidor...");
+    try { p.reconnect(); } catch (e) {}
   });
-  peer.on("error", e => {
-    if (!sessionActive) return;
-    if (e.type === "peer-unavailable") return scheduleGuestRetry("Procurando a sala");
-    if (isNetworkErr(e.type)) return scheduleGuestRetry("Sem conexão");
+  p.on("error", e => {
+    if (peer !== p || !sessionActive) return;
+    if (e.type === "peer-unavailable") return scheduleGuestRetry("procurando");
+    if (isNetworkErr(e.type)) return scheduleGuestRetry("rede");
     toast("Erro: " + e.type);
   });
 }
 function connectToHost() {
-  if (!sessionActive || !peer || !peer.open) return;
-  setStatusText(reconnectTries ? "Reconectando..." : "Conectando...");
-  setupConn(peer.connect(PREFIX + roomCode, { reliable: true, metadata: { token: deviceToken() } }));
-}
-function scheduleGuestRetry(msg) {
-  if (!sessionActive) return;
-  if (reconnectTries >= 30) {
-    sessionActive = false;
-    setStatusText("Desconectado");
-    showLobby();
-    toast("Não consegui reconectar. Entre na sala de novo.");
-    return;
+  if (!sessionActive || isHost || !peer || !peer.open) return;
+  if (conn && conn.open) return;
+  if (guestDeadline && Date.now() >= guestDeadline && guestAttempts > 0) return scheduleGuestRetry(guestStage);
+  guestAttempts++;
+  guestStage = "procurando";
+  setConnStatus(guestAttempts > 1 ? "Tentando de novo (" + guestAttempts + ")..." : "Procurando a sala...");
+  const c = peer.connect(PREFIX + roomCode, { reliable: true, metadata: { token: deviceToken() } });
+  setupConn(c);
+  const pc = c.peerConnection;
+  if (pc) {
+    pc.oniceconnectionstatechange = () => {
+      if (conn !== c || c.open || !sessionActive) return;
+      const st = pc.iceConnectionState;
+      if (st === "checking" || st === "connected" || st === "completed") {
+        guestStage = "negociando";
+        setConnStatus("Sala encontrada, negociando conexão...");
+      } else if (st === "failed") {
+        scheduleGuestRetry("negociando");
+      }
+    };
   }
-  setStatusText(msg + " (" + (reconnectTries + 1) + ")");
+}
+function guestGiveUp() {
+  sessionActive = false;
+  guestRetryPending = false;
+  clearTimeout(reconnectTimer);
+  clearTimeout(connAttemptTimer);
+  if (conn && !conn.open) { try { conn.close(); } catch (e) {} conn = null; }
+  setHeader("Sala " + roomCode, null, "Sem conexão");
+  showLobby();
+  if (guestStage === "procurando") {
+    setStatusText("Não achei a sala");
+    toast("Não achei a sala — confere se a outra pessoa está com ela aberta e se o código é o mesmo.");
+  } else if (guestStage === "rede") {
+    setStatusText("Sem conexão com o servidor");
+    toast("Sem conexão com o servidor de salas. Confere a internet e tenta de novo.");
+  } else {
+    setStatusText("Não consegui fechar a conexão");
+    toast("Achei a sala, mas a conexão não fechou. Tenta trocar de rede (Wi-Fi/dados móveis) ou abrir no Chrome.");
+  }
+}
+function scheduleGuestRetry(stage) {
+  if (!sessionActive || isHost || guestRetryPending) return;
+  if (conn && conn.open) return;
+  guestStage = stage || guestStage;
+  if (!guestDeadline) guestDeadline = Date.now() + 60000;
+  if (Date.now() >= guestDeadline || reconnectTries >= 14) return guestGiveUp();
+  guestRetryPending = true;
+  clearTimeout(connAttemptTimer);
+  const label = guestStage === "procurando" ? "Procurando a sala"
+    : guestStage === "rede" ? "Sem conexão com o servidor, tentando de novo"
+    : guestStage === "caiu" ? "Conexão caiu, reconectando"
+    : "Negociação travou, tentando de novo";
+  setConnStatus(label + " (" + (guestAttempts + 1) + ")...");
   scheduleRetry(() => {
+    guestRetryPending = false;
+    if (!sessionActive || isHost) return;
     reconnectTries++;
-    if (peer && peer.open) connectToHost();
-    else openGuestPeer();
+    /* a cada 3 falhas recria o Peer inteiro (broker/ICE novos), senão só nova tentativa */
+    if (reconnectTries % 3 === 0 || !peer || !peer.open) openGuestPeer();
+    else connectToHost();
   }, backoff(reconnectTries));
 }
 
@@ -1819,19 +1947,13 @@ $("joinBtn").onclick = () => {
   setStatusText("Conectando...");
   if (isHost && roomCode === code) return setStatusText("Essa é a sua própria sala. Manda o código pra outra pessoa.");
   isHost = false;
-  startGuest(code);
   openChat("room");
   $("lobby").style.display = "none";
-  setHeader("Sala " + code, null, "Conectando...");
-  /* se não conectar em 15s, avisa em vez de ficar parado */
+  setHeader("Sala " + code, null, "Procurando a sala...");
+  /* tentativas automáticas por ~60s com status por etapa; o aviso final,
+     com a etapa em que travou, sai do guestGiveUp */
   clearTimeout(joinTimeout);
-  joinTimeout = setTimeout(() => {
-    if (!conn || !conn.open) {
-      setStatusText("Não consegui conectar");
-      setHeader("Sala " + code, null, "Sem conexão");
-      toast("Não conectou. Confere se a outra pessoa está com a sala aberta. Se abriu pelo Instagram, tenta pelo Chrome.");
-    }
-  }, 15000);
+  startGuest(code);
 };
 
 /* ===== EXIBIÇÃO ===== */
