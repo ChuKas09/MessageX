@@ -1679,6 +1679,7 @@ let guestDeadline = 0;
 let guestAttempts = 0;
 let guestStage = "procurando";
 let guestRetryPending = false;
+let guestGaveUp = false;
 
 function setStatusText(t) {
   statusEl.textContent = t;
@@ -1704,6 +1705,7 @@ function clearSession() {
   clearTimeout(peerOpenTimer);
   guestRetryPending = false;
   guestDeadline = 0;
+  guestGaveUp = false;
   try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
 }
 function loadSession() {
@@ -1780,7 +1782,7 @@ function openHostPeer() {
 function startGuest(code) {
   resetIfNewRoom(code);
   roomCode = code; isHost = false; sessionActive = true; reconnectTries = 0;
-  guestAttempts = 0; guestStage = "procurando"; guestRetryPending = false;
+  guestAttempts = 0; guestStage = "procurando"; guestRetryPending = false; guestGaveUp = false;
   guestDeadline = Date.now() + 60000;
   saveSession();
   setConnStatus("Procurando a sala...");
@@ -1832,6 +1834,7 @@ function connectToHost() {
 }
 function guestGiveUp() {
   sessionActive = false;
+  guestGaveUp = true; /* voltar pra página reativa as tentativas */
   guestRetryPending = false;
   clearTimeout(reconnectTimer);
   clearTimeout(connAttemptTimer);
@@ -7526,6 +7529,315 @@ if (typeof module !== "undefined" && module.exports) {
     distanciaDoFim: distanciaDoFim,
     atualizar: atualizar,
     naoLidas: function () { return naoLidas; }
+  };
+})();
+</script>
+<script>
+/* ===== RESILIÊNCIA DE SESSÃO: heartbeat + reconexão ao voltar pra aba =====
+   Sair por poucos segundos (pegar link de vídeo etc.) congela a página no
+   celular: timers param, o broker cai e a DataConnection pode morrer sem
+   disparar "close" — conn.open continua true (zumbi) e ninguém reconecta.
+   Regras:
+   - ping/pong a cada 5s com a página visível; qualquer dado recebido é vida.
+   - zumbi = silêncio >= 15s com página visível E outro lado já provou que
+     responde ping/pong (versão nova). Versão antiga nunca responde pong,
+     então nunca é derrubada por silêncio — só por ICE failed/closed ou
+     pelos eventos normais. Tipos ping/pong são ignorados pela versão antiga.
+   - relógio do heartbeat pausa com a página oculta; ao voltar, janela de
+     graça de 5s pra pong/close chegarem antes de forçar reconexão (a menos
+     que peer/ICE já estejam sabidamente mortos).
+   - voltar pra página (visibilitychange/pageshow/focus/online) verifica e
+     reconecta na hora, renovando o orçamento de tentativas a cada retorno. */
+(function () {
+  if (window.__mxConnResilience) return;
+  window.__mxConnResilience = true;
+  var PING_MS = 5000, ZOMBIE_MS = 15000, GRACE_MS = 5000, TICK_MS = 1000;
+  var lastSeenAt = 0, lastPingAt = 0, lastTickAt = Date.now();
+  var pongCapable = false, seenConn = null;
+  var returnAt = 0, graceUntil = 0, returnDebounce = 0;
+  var needW2gSync = false, w2gPending = null, peerDeadSince = 0;
+
+  function now() { return Date.now(); }
+  function visible() { return typeof document === "undefined" || !document.hidden; }
+  function hasSession() {
+    try { return typeof sessionActive !== "undefined" && sessionActive && !!roomCode; }
+    catch (e) { return false; }
+  }
+  function curConn() { try { return typeof conn !== "undefined" ? conn : null; } catch (e) { return null; } }
+  function curPeer() { try { return typeof peer !== "undefined" ? peer : null; } catch (e) { return null; } }
+  function iceState(c) {
+    try { return c && c.peerConnection ? c.peerConnection.iceConnectionState : ""; }
+    catch (e) { return ""; }
+  }
+  function setSub(t) {
+    try {
+      var s = document.getElementById("peerSub");
+      if (s && typeof currentChatKey !== "undefined" && currentChatKey === "room") s.textContent = t;
+      if (typeof setStatusText === "function") setStatusText(t);
+    } catch (e) {}
+  }
+  function rawSend(obj) {
+    var c = curConn();
+    if (!c || !c.open) return false;
+    try { c.send(obj); return true; } catch (e) { return false; }
+  }
+  function sendPing() { if (rawSend({ type: "ping", t: now() })) lastPingAt = now(); }
+  function renewBudget() {
+    try {
+      if (!isHost) {
+        guestDeadline = now() + 60000;
+        reconnectTries = 0;
+        guestAttempts = 0;
+        guestRetryPending = false;
+      }
+    } catch (e) {}
+  }
+
+  function reconnectNow() {
+    if (!hasSession()) return;
+    renewBudget();
+    try { clearTimeout(reconnectTimer); clearTimeout(connAttemptTimer); } catch (e) {}
+    setSub("Reconectando...");
+    var p = curPeer();
+    if (isHost) {
+      var c = curConn();
+      if (c && !c.open) { try { conn = null; } catch (e) {} }
+      if (!p || p.destroyed || !p.open && !p.disconnected) {
+        try { openHostPeer(); } catch (e) {}
+      } else if (p.disconnected) {
+        try { p.reconnect(); } catch (e) {}
+        setTimeout(function () {
+          var p2 = curPeer();
+          if (hasSession() && isHost && p2 && p2.disconnected && !(curConn() && curConn().open)) {
+            try { openHostPeer(); } catch (e) {}
+          }
+        }, 5000);
+      } else if (!(curConn() && curConn().open)) {
+        setSub("Aguardando a outra pessoa...");
+      }
+    } else {
+      if (p && p.open && !p.destroyed) { try { connectToHost(); } catch (e) {} }
+      else { try { openGuestPeer(); } catch (e) {} }
+    }
+  }
+
+  function declareZombie() {
+    var c = curConn();
+    if (!c) return;
+    try { needW2gSync = !!(document.body && document.body.classList.contains("w2g-open")); } catch (e) {}
+    try { conn = null; } catch (e) {}
+    seenConn = null;
+    pongCapable = false;
+    try { c.close(); } catch (e) {}
+    reconnectNow();
+  }
+
+  /* W2G: ao reconectar com o player aberto, pede o estado atual do outro
+     lado (mesmo protocolo da ressincronização após áudio) e se alinha a ele,
+     em vez de ficar no tempo de antes da queda. */
+  function requestW2gSync() {
+    try {
+      if (!document.body.classList.contains("w2g-open")) return;
+    } catch (e) { return; }
+    var id = "reconnect-" + now() + "-" + Math.random().toString(36).slice(2);
+    w2gPending = { id: id, at: now() };
+    if (!rawSend({ type: "w2g-sync-request", id: id, sentAt: now() })) { w2gPending = null; return; }
+    setTimeout(function () { if (w2gPending && w2gPending.id === id) w2gPending = null; }, 3000);
+  }
+  function applyW2g(msg, rtt) {
+    try {
+      if (msg.open === false) { if (typeof closeW2g === "function") closeW2g(true); return; }
+      var target = (typeof msg.time === "number" ? msg.time : 0) +
+        (msg.playing ? Math.min(rtt / 2, 2000) / 1000 : 0);
+      if (msg.mode === "web") {
+        if (msg.url && typeof w2gWebUrl !== "undefined" && msg.url !== w2gWebUrl &&
+            typeof loadW2gWeb === "function") {
+          loadW2gWeb(msg.url, true, target, !!msg.playing);
+        } else {
+          var vid = document.getElementById("w2gWebVideo");
+          if (vid) {
+            try { w2gRemote = true; } catch (e) {}
+            if (Math.abs((vid.currentTime || 0) - target) > 0.35) vid.currentTime = target;
+            if (msg.playing) { var pr = vid.play(); if (pr && pr.catch) pr.catch(function () {}); }
+            else vid.pause();
+            setTimeout(function () { try { w2gRemote = false; } catch (e) {} }, 1000);
+          }
+        }
+      } else if (msg.videoId) {
+        if (typeof setW2gMode === "function") setW2gMode("yt", true);
+        var apply = function () {
+          try {
+            if (typeof w2gPlayer === "undefined" || !w2gPlayer) return;
+            w2gRemote = true;
+            var cur = (w2gPlayer.getCurrentTime && w2gPlayer.getCurrentTime()) || 0;
+            if (Math.abs(cur - target) > 0.35 && w2gPlayer.seekTo) w2gPlayer.seekTo(target, true);
+            if (msg.playing) { if (w2gPlayer.playVideo) w2gPlayer.playVideo(); }
+            else if (w2gPlayer.pauseVideo) w2gPlayer.pauseVideo();
+            setTimeout(function () { try { w2gRemote = false; } catch (e) {} }, 1000);
+          } catch (e) {}
+        };
+        if (typeof w2gCurrentId !== "undefined" && msg.videoId !== w2gCurrentId &&
+            typeof loadW2gVideo === "function") {
+          loadW2gVideo(msg.videoId, true);
+          setTimeout(apply, 900);
+        } else apply();
+      }
+    } catch (e) {}
+  }
+
+  /* qualquer dado = sinal de vida; ping/pong não sobem pra UI */
+  try {
+    var prevHandleData = handleData;
+    handleData = function (msg) {
+      lastSeenAt = now();
+      if (msg && msg.type === "ping") {
+        pongCapable = true;
+        rawSend({ type: "pong", t: msg.t });
+        return;
+      }
+      if (msg && msg.type === "pong") { pongCapable = true; return; }
+      if (msg && msg.type === "w2g-sync-state" && w2gPending && msg.id === w2gPending.id) {
+        var at = w2gPending.at;
+        w2gPending = null;
+        applyW2g(msg, now() - at);
+        return;
+      }
+      return prevHandleData(msg);
+    };
+  } catch (e) {}
+
+  /* envio: não entregar pra conexão zumbi (enfileira e reconecta), não
+     duplicar o que já está na fila, e fila com teto (descarta recibo velho) */
+  try {
+    var prevSend = send;
+    send = function (obj) {
+      try {
+        if (obj && obj.id && typeof outbox !== "undefined" &&
+            outbox.some(function (o) { return o && o.id === obj.id && o.type === obj.type; })) return false;
+        if (typeof outbox !== "undefined") {
+          while (outbox.length > 400) {
+            var idx = outbox.findIndex(function (o) { return o && (o.type === "receipt" || o.type === "typing"); });
+            if (idx < 0) break;
+            outbox.splice(idx, 1);
+          }
+        }
+        var c = curConn();
+        if (c && c.open && visible() && pongCapable && lastSeenAt &&
+            now() - lastSeenAt >= ZOMBIE_MS && now() >= graceUntil) {
+          declareZombie(); /* conn vira null: o send original enfileira o que dá */
+        }
+      } catch (e) {}
+      return prevSend(obj);
+    };
+  } catch (e) {}
+
+  /* flush seguro: só tira da fila depois de enviar sem erro (o original
+     tirava antes; se o send falhasse, a mensagem se perdia) */
+  try {
+    flushOutbox = function () {
+      var c = curConn();
+      while (typeof outbox !== "undefined" && outbox.length && c && c.open) {
+        try { c.send(outbox[0]); } catch (e) { break; }
+        outbox.shift();
+      }
+    };
+  } catch (e) {}
+
+  function tick() {
+    var t = now(), elapsed = t - lastTickAt;
+    lastTickAt = t;
+    if (!visible()) {
+      /* página oculta/congelada: o relógio do heartbeat pausa junto */
+      if (lastSeenAt) lastSeenAt += elapsed;
+      if (graceUntil) graceUntil += elapsed;
+      return;
+    }
+    var c = curConn();
+    if (c && c.open && c !== seenConn) {
+      seenConn = c;
+      lastSeenAt = t;
+      pongCapable = false;
+      lastPingAt = 0;
+      sendPing();
+      if (needW2gSync || !isHost) {
+        needW2gSync = false;
+        setTimeout(requestW2gSync, 300);
+      }
+    }
+    if (!hasSession()) return;
+    if (c && c.open) {
+      peerDeadSince = 0;
+      if (t - lastPingAt >= PING_MS) sendPing();
+      var p = curPeer();
+      if (p && p.disconnected && !p.destroyed) { try { p.reconnect(); } catch (e) {} }
+      var ice = iceState(c);
+      if (ice === "failed" || ice === "closed") { declareZombie(); return; }
+      if (pongCapable && lastSeenAt && t - lastSeenAt >= ZOMBIE_MS && t >= graceUntil) {
+        declareZombie();
+        return;
+      }
+    } else {
+      var p2 = curPeer();
+      if (!p2 || p2.destroyed) {
+        if (!peerDeadSince) peerDeadSince = t;
+        else if (t - peerDeadSince >= 3000) { peerDeadSince = 0; reconnectNow(); }
+      } else peerDeadSince = 0;
+    }
+  }
+  setInterval(tick, TICK_MS);
+
+  function onReturn() {
+    if (!visible()) return;
+    var t = now();
+    if (t - returnDebounce < 400) return;
+    returnDebounce = t;
+    lastTickAt = t;
+    /* guest que tinha desistido após ~60s: voltar pra página tenta de novo */
+    try {
+      if (!sessionActive && typeof guestGaveUp !== "undefined" && guestGaveUp && roomCode && !isHost) {
+        sessionActive = true;
+        guestGaveUp = false;
+        renewBudget();
+        setSub("Reconectando...");
+        openGuestPeer();
+        return;
+      }
+    } catch (e) {}
+    if (!hasSession()) return;
+    renewBudget();
+    var c = curConn(), p = curPeer();
+    if (c && c.open) {
+      returnAt = t;
+      graceUntil = t + GRACE_MS;
+      lastPingAt = 0;
+      sendPing();
+      var ice = iceState(c);
+      if (ice === "failed" || ice === "closed" || !p || p.destroyed) { declareZombie(); return; }
+      if (p.disconnected) { try { p.reconnect(); } catch (e) {} }
+      setTimeout(function () {
+        var c2 = curConn();
+        if (!hasSession() || !c2 || !c2.open || c2 !== c) return;
+        if (lastSeenAt < returnAt &&
+            (pongCapable || iceState(c2) === "disconnected" || iceState(c2) === "failed")) {
+          declareZombie();
+        }
+      }, GRACE_MS + 200);
+      return;
+    }
+    reconnectNow();
+  }
+  document.addEventListener("visibilitychange", function () { if (visible()) onReturn(); });
+  window.addEventListener("pageshow", onReturn);
+  window.addEventListener("focus", onReturn);
+  window.addEventListener("online", onReturn);
+
+  window.__mxConn = {
+    tick: tick,
+    onReturn: onReturn,
+    declareZombie: declareZombie,
+    state: function () {
+      return { lastSeenAt: lastSeenAt, pongCapable: pongCapable, graceUntil: graceUntil };
+    }
   };
 })();
 </script>
