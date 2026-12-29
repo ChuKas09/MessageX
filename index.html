@@ -7841,5 +7841,1505 @@ if (typeof module !== "undefined" && module.exports) {
   };
 })();
 </script>
+<!-- ===== EASTER EGG: BOMBA NUCLEAR (segurar avatar/nome por 5s) ===== -->
+<style>
+  .peerGroup { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+  #mxNukeRing {
+    position: fixed; z-index: 10001; border-radius: 50%; pointer-events: none;
+    transform: translate(-50%, -50%);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+            mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+    filter: drop-shadow(0 0 6px rgba(250, 204, 21, .9));
+  }
+  #mxNuke {
+    position: fixed; inset: 0; z-index: 10000; pointer-events: none; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  #mxNuke .mxNukeShade {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 60%, rgba(20,4,2,.10), rgba(0,0,0,.62) 80%);
+    opacity: 0; transition: opacity .4s ease;
+  }
+  #mxNuke.on .mxNukeShade { opacity: 1; }
+  /* sirenes laterais: esquerda vermelha / direita laranja, alternando */
+  #mxNuke .mxNukeSide {
+    position: absolute; top: -10%; bottom: -10%; width: 26vw; opacity: 0;
+    mix-blend-mode: screen; will-change: opacity, transform;
+  }
+  #mxNuke .mxNukeSideL {
+    left: -6vw;
+    background: linear-gradient(90deg, rgba(239,68,68,.95), rgba(239,68,68,.45) 45%, transparent 78%);
+  }
+  #mxNuke .mxNukeSideR {
+    right: -6vw;
+    background: linear-gradient(270deg, rgba(249,115,22,.95), rgba(249,115,22,.45) 45%, transparent 78%);
+  }
+  #mxNuke.counting .mxNukeSideL { animation: mxNukeSideA .9s ease-in-out infinite; }
+  #mxNuke.counting .mxNukeSideR { animation: mxNukeSideB .9s ease-in-out infinite; }
+  @keyframes mxNukeSideA { 0%,100% { opacity: 1; transform: translateX(0); } 50% { opacity: .08; transform: translateX(-2.5vw); } }
+  @keyframes mxNukeSideB { 0%,100% { opacity: .08; transform: translateX(2.5vw); } 50% { opacity: 1; transform: translateX(0); } }
+  #mxNuke .mxNukeSiren {
+    position: absolute; inset: 0; opacity: 0;
+    box-shadow: inset 0 0 0 5px rgba(239,68,68,.9), inset 0 0 110px 40px rgba(239,68,68,.5);
+  }
+  #mxNuke.counting .mxNukeSiren { animation: mxNukeSiren .9s steps(2, jump-none) infinite; }
+  @keyframes mxNukeSiren { 0% { opacity: 1; } 50% { opacity: .15; } 100% { opacity: 1; } }
+  #mxNuke .mxNukeVignette {
+    position: absolute; inset: 0; opacity: 0;
+    background: radial-gradient(ellipse at 50% 50%, transparent 46%, rgba(127,29,29,.55) 100%);
+  }
+  #mxNuke.counting .mxNukeVignette { animation: mxNukeVig .9s ease-in-out infinite; }
+  @keyframes mxNukeVig { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  /* feixes de busca varrendo o céu */
+  #mxNuke .mxNukeBeam {
+    position: absolute; bottom: -12vh; width: 34vw; height: 95vh; opacity: 0;
+    background: conic-gradient(from 180deg at 50% 100%, transparent 42%, rgba(254,240,138,.20) 50%, transparent 58%);
+    transform-origin: 50% 100%; mix-blend-mode: screen; will-change: transform;
+  }
+  #mxNuke .mxNukeBeamL { left: 2vw; }
+  #mxNuke .mxNukeBeamR { right: 2vw; }
+  #mxNuke.counting .mxNukeBeamL { animation: mxNukeBeamL 3.6s ease-in-out infinite alternate; }
+  #mxNuke.counting .mxNukeBeamR { animation: mxNukeBeamR 3.1s ease-in-out infinite alternate; }
+  @keyframes mxNukeBeamL { from { opacity: .85; transform: rotate(-24deg); } to { opacity: .85; transform: rotate(20deg); } }
+  @keyframes mxNukeBeamR { from { opacity: .85; transform: rotate(22deg); } to { opacity: .85; transform: rotate(-18deg); } }
+  #mxNuke canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #mxNuke .mxNukeGroundShadow {
+    position: absolute; left: 50%; bottom: 13%; width: 44vw; max-width: 300px; height: 34px;
+    transform: translateX(-50%) scale(.3); border-radius: 50%; opacity: 0;
+    background: radial-gradient(ellipse, rgba(0,0,0,.75), transparent 68%);
+    will-change: transform, opacity;
+  }
+  #mxNuke .mxNukeBomb {
+    position: absolute; left: 50%; top: 0; width: min(40vw, 196px);
+    transform: translate(-50%, -130%) rotate(-12deg);
+    filter: drop-shadow(0 26px 30px rgba(0,0,0,.6)) drop-shadow(0 0 26px rgba(249,115,22,.35));
+    will-change: transform;
+  }
+  #mxNuke .mxNukeBomb svg { display: block; width: 100%; height: auto; }
+  #mxNuke .mxFuseLight { animation: mxFuseBlink .45s steps(2, jump-none) infinite; }
+  @keyframes mxFuseBlink { 0% { opacity: 1; } 50% { opacity: .12; } 100% { opacity: 1; } }
+  #mxNuke .mxNukeAlert {
+    position: absolute; left: 50%; top: 11%; transform: translateX(-50%);
+    color: #fff; background: linear-gradient(180deg, rgba(220,38,38,.96), rgba(153,27,27,.96));
+    border: 2px solid #fecaca; padding: 9px 24px; border-radius: 10px;
+    font-weight: 1000; letter-spacing: .34em; font-size: clamp(15px, 4.6vw, 25px);
+    white-space: nowrap;
+    text-shadow: -2px 0 rgba(34,211,238,.85), 2px 0 rgba(239,68,68,.9), 0 2px 8px rgba(0,0,0,.65);
+    box-shadow: 0 12px 38px rgba(185,28,28,.7), inset 0 1px 0 rgba(255,255,255,.35);
+    animation: mxNukeGlitch .9s steps(1) infinite;
+  }
+  @keyframes mxNukeGlitch {
+    0%,100% { transform: translateX(-50%) scale(1); }
+    12% { transform: translateX(calc(-50% - 3px)) skewX(-4deg) scale(1.05); }
+    18% { transform: translateX(calc(-50% + 3px)) skewX(3deg) scale(1.05); }
+    26%, 62% { transform: translateX(-50%) scale(1.07); }
+    68% { transform: translateX(calc(-50% + 2px)) skewX(-3deg) scale(1.04); }
+    74% { transform: translateX(-50%) scale(1.02); }
+  }
+  #mxNuke .mxNukeCount {
+    position: absolute; left: 50%; top: 47%; transform: translate(-50%, -50%);
+    color: #fff; font-weight: 1000; line-height: 1; letter-spacing: -.02em;
+    font-size: min(50vw, 330px);
+    -webkit-text-stroke: 3px rgba(127,29,29,.55);
+    text-shadow: -5px 0 rgba(34,211,238,.55), 5px 0 rgba(239,68,68,.8),
+                 0 0 26px rgba(239,68,68,.95), 0 0 100px rgba(249,115,22,.85),
+                 0 14px 40px rgba(0,0,0,.8);
+  }
+  #mxNuke .mxNukeCount.pop { animation: mxNukePop .88s cubic-bezier(.16,1.4,.36,1) both; }
+  @keyframes mxNukePop {
+    0% { transform: translate(-50%,-50%) scale(1.9) rotate(-3deg); opacity: 0; }
+    16% { opacity: 1; }
+    42% { transform: translate(-50%,-50%) scale(.96) rotate(1deg); }
+    62% { transform: translate(-50%,-50%) scale(1.04); }
+    100% { transform: translate(-50%,-50%) scale(.97); opacity: .97; }
+  }
+  /* barras de alerta sob a contagem */
+  #mxNuke .mxNukeBars {
+    position: absolute; left: 50%; top: calc(47% + min(27vw, 178px)); transform: translateX(-50%);
+    display: flex; gap: 7px;
+  }
+  #mxNuke .mxNukeBars i {
+    width: clamp(26px, 8vw, 52px); height: 10px; border-radius: 3px;
+    background: rgba(255,255,255,.16); box-shadow: inset 0 0 0 1px rgba(255,255,255,.25);
+    transform: skewX(-18deg);
+  }
+  #mxNuke .mxNukeBars i.on {
+    background: linear-gradient(180deg, #fde68a, #f59e0b);
+    box-shadow: 0 0 16px rgba(245,158,11,.9);
+  }
+  #mxNuke .mxNukeFlash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+  body.mxNukeTick { animation: mxNukeTick .2s ease-out both; }
+  @keyframes mxNukeTick {
+    0% { transform: translate(0,0); } 30% { transform: translate(-4px, 3px); }
+    60% { transform: translate(4px, -2px); } 100% { transform: translate(0,0); }
+  }
+  /* Terremoto do BOOM: transform analítico aplicado via JS no body inteiro
+     (chat, composer, W2G/Stream e overlay tremem juntos; os fixed viram
+     relativos ao body, que tem exatamente o tamanho da viewport).
+     Amplitude máxima no impacto, decaindo até zero quando o cogumelo some. */
+  body.mxNukeQuake {
+    will-change: transform, filter;
+    transform-origin: 50% 55%;
+    overflow: hidden;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #mxNuke .mxNukeAlert, #mxNuke.counting .mxNukeSiren,
+    #mxNuke.counting .mxNukeSideL, #mxNuke.counting .mxNukeSideR,
+    #mxNuke.counting .mxNukeVignette, #mxNuke.counting .mxNukeBeamL,
+    #mxNuke.counting .mxNukeBeamR, #mxNuke .mxFuseLight { animation: none; }
+    #mxNuke .mxNukeSiren { opacity: .4; }
+    #mxNuke .mxNukeSide { opacity: .3; }
+    #mxNuke .mxNukeVignette { opacity: .5; }
+    #mxNuke .mxNukeCount.pop { animation: none; }
+    body.mxNukeTick { animation: none; }
+    /* exceção deliberada: o terremoto do BOOM (body.mxNukeQuake) NÃO é
+       desligado aqui — o tremor forte foi pedido explicitamente pelo
+       usuário, então roda mesmo com prefers-reduced-motion. */
+  }
+</style>
+<script>
+/* Easter egg sincronizado: segurar o avatar/nome da outra pessoa por 5s.
+   Na sala conectada dispara nas duas telas; no chat privado da Nyx dispara
+   só localmente (teste solo, sem enviar nada nem entrar no contexto dela).
+   Sem botão visível, sem rastro: a mensagem "nuke" não entra no histórico,
+   não acorda a Nyx e versão antiga simplesmente ignora o tipo. */
+(function () {
+  if (window.__mxNukeEgg) return;
+  window.__mxNukeEgg = true;
+
+  var LONG_MS = 5000;
+  var SUPPRESS_CLICK_MS = 350;
+  var COOLDOWN_MS = 20000;
+  var COUNT_STEP_MS = 900;     /* 5..1 em 4,5s */
+  var BOOM_MS = 5600;          /* explosão + dissipação */
+  var SYNC_LEAD_MS = 350;
+
+  var active = false;
+  var lastStartAt = 0;
+  var seenIds = new Set();
+  var timers = [];
+  var rafId = 0;
+  var resizeFn = null;
+  var quakeRaf = 0;
+  var quakePrev = null; /* transform/origin/willChange inline anteriores do body */
+  var audioCtx = null;
+  var masterBus = null;
+  var audioNodes = [];
+
+  function now() { return Date.now(); }
+  function reducedMotion() {
+    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+    catch (e) { return false; }
+  }
+  function curConn() { try { return typeof conn !== "undefined" ? conn : null; } catch (e) { return null; } }
+  function chatKey() {
+    try { return typeof currentChatKey === "undefined" ? "room" : currentChatKey; }
+    catch (e) { return "room"; }
+  }
+  function inRoomChat() { return chatKey() === "room"; }
+  function inNyxChat() { return chatKey() === "ai"; }
+  function lobbyOpen() {
+    try {
+      var l = document.getElementById("lobby");
+      return !!(l && l.style.display !== "none" && l.offsetParent !== null);
+    } catch (e) { return false; }
+  }
+  function later(fn, ms) { var t = setTimeout(fn, ms); timers.push(t); return t; }
+  function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function lerp(a, b, k) { return a + (b - a) * k; }
+
+  /* ---------- som sintetizado BEM alto (compressor segura o clip) ---------- */
+  function ensureAudio() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) {
+        audioCtx = new AC();
+        var comp = audioCtx.createDynamicsCompressor();
+        comp.threshold.value = -14;
+        comp.knee.value = 18;
+        comp.ratio.value = 14;
+        comp.attack.value = 0.002;
+        comp.release.value = 0.24;
+        comp.connect(audioCtx.destination);
+        masterBus = audioCtx.createGain();
+        masterBus.gain.value = 1.15;
+        masterBus.connect(comp);
+      }
+      if (audioCtx.state === "suspended") {
+        var p = audioCtx.resume();
+        if (p && p.catch) p.catch(function () {});
+      }
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+  function bus() { return masterBus || (audioCtx && audioCtx.destination); }
+  function track(node) { audioNodes.push(node); return node; }
+  function stopAudio() {
+    audioNodes.forEach(function (n) {
+      try { if (n.stop) n.stop(); } catch (e) {}
+      try { n.disconnect(); } catch (e) {}
+    });
+    audioNodes = [];
+  }
+  function noiseBuffer(sec) {
+    var ctx = audioCtx;
+    var len = Math.max(1, Math.floor(ctx.sampleRate * sec));
+    var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+  function beep(at, freq, dur, gainPeak) {
+    var ctx = audioCtx; if (!ctx) return;
+    try {
+      [[freq, "square", gainPeak], [freq * 2, "sine", gainPeak * 0.45]].forEach(function (cfg) {
+        var o = track(ctx.createOscillator()), g = track(ctx.createGain());
+        o.type = cfg[1]; o.frequency.value = cfg[0];
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(cfg[2], at + 0.015);
+        g.gain.setValueAtTime(cfg[2], at + Math.max(0.02, dur - 0.05));
+        g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+        o.connect(g); g.connect(bus());
+        o.start(at); o.stop(at + dur + 0.05);
+      });
+    } catch (e) {}
+  }
+  function siren(startAtCtx, durSec) {
+    var ctx = audioCtx; if (!ctx) return;
+    try {
+      var bp = track(ctx.createBiquadFilter());
+      bp.type = "bandpass"; bp.frequency.value = 1050; bp.Q.value = 0.55;
+      var g = track(ctx.createGain());
+      g.gain.setValueAtTime(0.0001, startAtCtx);
+      g.gain.exponentialRampToValueAtTime(0.30, startAtCtx + 0.18);
+      g.gain.setValueAtTime(0.30, startAtCtx + Math.max(0.18, durSec - 0.25));
+      g.gain.exponentialRampToValueAtTime(0.0001, startAtCtx + durSec);
+      bp.connect(g); g.connect(bus());
+      /* duas vozes em wail: fundamental serrilhada + quinta acima */
+      [[1, "sawtooth", 0.62], [1.5, "square", 0.30], [2, "triangle", 0.22]].forEach(function (cfg) {
+        var o = track(ctx.createOscillator()), og = track(ctx.createGain());
+        o.type = cfg[1]; og.gain.value = cfg[2];
+        var cycles = Math.max(3, Math.round(durSec / 0.9));
+        for (var i = 0; i < cycles; i++) {
+          var t0 = startAtCtx + i * (durSec / cycles);
+          var half = durSec / cycles / 2;
+          o.frequency.setValueAtTime(640 * cfg[0], t0);
+          o.frequency.exponentialRampToValueAtTime(1380 * cfg[0], t0 + half);
+          o.frequency.exponentialRampToValueAtTime(640 * cfg[0], t0 + half * 2);
+        }
+        o.connect(og); og.connect(bp);
+        o.start(startAtCtx); o.stop(startAtCtx + durSec + 0.05);
+      });
+    } catch (e) {}
+  }
+  function fallWhistle(startAtCtx, durSec) {
+    var ctx = audioCtx; if (!ctx) return;
+    try {
+      var o = track(ctx.createOscillator()), g = track(ctx.createGain());
+      o.type = "sine";
+      o.frequency.setValueAtTime(2500, startAtCtx);
+      o.frequency.exponentialRampToValueAtTime(380, startAtCtx + durSec);
+      /* vibrato doppler */
+      var lfo = track(ctx.createOscillator()), lg = track(ctx.createGain());
+      lfo.frequency.value = 13; lg.gain.value = 60;
+      lfo.connect(lg); lg.connect(o.frequency);
+      g.gain.setValueAtTime(0.0001, startAtCtx);
+      g.gain.exponentialRampToValueAtTime(0.16, startAtCtx + durSec * 0.75);
+      g.gain.exponentialRampToValueAtTime(0.0001, startAtCtx + durSec);
+      o.connect(g); g.connect(bus());
+      o.start(startAtCtx); o.stop(startAtCtx + durSec + 0.05);
+      lfo.start(startAtCtx); lfo.stop(startAtCtx + durSec + 0.05);
+      /* vento da queda */
+      var src = track(ctx.createBufferSource()); src.buffer = noiseBuffer(durSec + 0.1);
+      var bp = track(ctx.createBiquadFilter()); bp.type = "bandpass"; bp.Q.value = 1.1;
+      bp.frequency.setValueAtTime(3200, startAtCtx);
+      bp.frequency.exponentialRampToValueAtTime(500, startAtCtx + durSec);
+      var ng = track(ctx.createGain());
+      ng.gain.setValueAtTime(0.0001, startAtCtx);
+      ng.gain.exponentialRampToValueAtTime(0.10, startAtCtx + durSec * 0.8);
+      ng.gain.exponentialRampToValueAtTime(0.0001, startAtCtx + durSec);
+      src.connect(bp); bp.connect(ng); ng.connect(bus());
+      src.start(startAtCtx); src.stop(startAtCtx + durSec + 0.05);
+    } catch (e) {}
+  }
+  function boomSound() {
+    var ctx = audioCtx; if (!ctx) return;
+    try {
+      var t = ctx.currentTime;
+      /* crack inicial */
+      var crack = track(ctx.createBufferSource()); crack.buffer = noiseBuffer(0.25);
+      var hp = track(ctx.createBiquadFilter()); hp.type = "highpass"; hp.frequency.value = 1100;
+      var cg = track(ctx.createGain());
+      cg.gain.setValueAtTime(0.9, t);
+      cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      crack.connect(hp); hp.connect(cg); cg.connect(bus());
+      crack.start(t); crack.stop(t + 0.3);
+      /* corpo do estrondo */
+      var src = track(ctx.createBufferSource()); src.buffer = noiseBuffer(3.4);
+      var lp = track(ctx.createBiquadFilter()); lp.type = "lowpass"; lp.Q.value = 0.7;
+      lp.frequency.setValueAtTime(4200, t);
+      lp.frequency.exponentialRampToValueAtTime(42, t + 2.8);
+      var g = track(ctx.createGain());
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(1.05, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 3.3);
+      src.connect(lp); lp.connect(g); g.connect(bus());
+      src.start(t); src.stop(t + 3.5);
+      /* sub grave que treme o peito */
+      var sub = track(ctx.createOscillator()), sg = track(ctx.createGain());
+      sub.type = "sine";
+      sub.frequency.setValueAtTime(165, t);
+      sub.frequency.exponentialRampToValueAtTime(23, t + 2.3);
+      sg.gain.setValueAtTime(0.0001, t);
+      sg.gain.exponentialRampToValueAtTime(0.98, t + 0.035);
+      sg.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
+      sub.connect(sg); sg.connect(bus());
+      sub.start(t); sub.stop(t + 2.7);
+      /* segundo baque (eco da onda) */
+      var thump = track(ctx.createOscillator()), tg = track(ctx.createGain());
+      thump.type = "sine";
+      thump.frequency.setValueAtTime(78, t + 0.38);
+      thump.frequency.exponentialRampToValueAtTime(29, t + 1.5);
+      tg.gain.setValueAtTime(0.0001, t + 0.38);
+      tg.gain.exponentialRampToValueAtTime(0.55, t + 0.43);
+      tg.gain.exponentialRampToValueAtTime(0.0001, t + 1.7);
+      thump.connect(tg); tg.connect(bus());
+      thump.start(t + 0.38); thump.stop(t + 1.8);
+      /* rumble longo de detritos */
+      var rum = track(ctx.createBufferSource()); rum.buffer = noiseBuffer(4.8);
+      var rlp = track(ctx.createBiquadFilter()); rlp.type = "lowpass"; rlp.frequency.value = 110;
+      var rg = track(ctx.createGain());
+      rg.gain.setValueAtTime(0.0001, t);
+      rg.gain.exponentialRampToValueAtTime(0.5, t + 0.25);
+      rg.gain.exponentialRampToValueAtTime(0.0001, t + 4.7);
+      rum.connect(rlp); rlp.connect(rg); rg.connect(bus());
+      rum.start(t); rum.stop(t + 4.9);
+    } catch (e) {}
+  }
+
+  /* ---------- a bomba 2.5D: SVG desenhado em código, sem imagem externa ----------
+     Corpo metálico com gradiente cilíndrico, textura escovada, painéis,
+     rebites, faixas de advertência, aletas em perspectiva e brilho especular. */
+  function trefoilSector(cx, cy, r1, r2, a0, a1) {
+    function pt(r, a) {
+      var rad = a * Math.PI / 180;
+      return (cx + r * Math.cos(rad)).toFixed(1) + "," + (cy + r * Math.sin(rad)).toFixed(1);
+    }
+    return "M" + pt(r1, a0) + " L" + pt(r2, a0) +
+      " A" + r2 + "," + r2 + " 0 0 1 " + pt(r2, a1) +
+      " L" + pt(r1, a1) +
+      " A" + r1 + "," + r1 + " 0 0 0 " + pt(r1, a0) + " Z";
+  }
+  function rivetRow(y, x0, x1, step, r, fill) {
+    var s = "";
+    for (var x = x0; x <= x1; x += step) {
+      s += '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + fill + '"/>' +
+           '<circle cx="' + (x - r * 0.35) + '" cy="' + (y - r * 0.35) + '" r="' + (r * 0.38) + '" fill="rgba(255,255,255,.55)"/>';
+    }
+    return s;
+  }
+  function buildBombSVG() {
+    var body = "M118,118 C84,150 62,205 62,268 C62,356 104,430 160,452 C216,430 258,356 258,268 C258,205 236,150 202,118 Z";
+    var badgeRivets = "";
+    for (var i = 0; i < 12; i++) {
+      var a = i * 30 * Math.PI / 180;
+      badgeRivets += '<circle cx="' + (160 + 50 * Math.cos(a)).toFixed(1) + '" cy="' + (264 + 50 * Math.sin(a)).toFixed(1) +
+        '" r="2.4" fill="#111827"/><circle cx="' + (159.2 + 50 * Math.cos(a)).toFixed(1) + '" cy="' + (263.2 + 50 * Math.sin(a)).toFixed(1) +
+        '" r="0.9" fill="rgba(255,255,255,.6)"/>';
+    }
+    var trefoil = "";
+    [-90, 30, 150].forEach(function (c) {
+      trefoil += '<path d="' + trefoilSector(160, 264, 13, 37, c - 30, c + 30) + '" fill="#111827"/>';
+    });
+    return '' +
+    '<svg viewBox="0 0 320 470" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+    '<defs>' +
+      '<linearGradient id="mxBody" x1="0" y1="0" x2="1" y2="0">' +
+        '<stop offset="0" stop-color="#0b0e0a"/><stop offset=".13" stop-color="#2e362b"/>' +
+        '<stop offset=".29" stop-color="#87947a"/><stop offset=".37" stop-color="#d9e2cb"/>' +
+        '<stop offset=".46" stop-color="#77856a"/><stop offset=".62" stop-color="#47523f"/>' +
+        '<stop offset=".80" stop-color="#232b20"/><stop offset="1" stop-color="#060805"/>' +
+      '</linearGradient>' +
+      '<linearGradient id="mxShade" x1="0" y1="0" x2="1" y2="0">' +
+        '<stop offset=".55" stop-color="rgba(0,0,0,0)"/><stop offset="1" stop-color="rgba(0,0,0,.55)"/>' +
+      '</linearGradient>' +
+      '<linearGradient id="mxFinL" x1="0" y1="0" x2="1" y2="1">' +
+        '<stop offset="0" stop-color="#5d6b55"/><stop offset=".45" stop-color="#394434"/><stop offset="1" stop-color="#141a12"/>' +
+      '</linearGradient>' +
+      '<linearGradient id="mxFinR" x1="1" y1="0" x2="0" y2="1">' +
+        '<stop offset="0" stop-color="#46523f"/><stop offset=".5" stop-color="#272f24"/><stop offset="1" stop-color="#0c100b"/>' +
+      '</linearGradient>' +
+      '<linearGradient id="mxTail" x1="0" y1="0" x2="1" y2="0">' +
+        '<stop offset="0" stop-color="#151a13"/><stop offset=".35" stop-color="#6d7c62"/>' +
+        '<stop offset=".5" stop-color="#aebba0"/><stop offset=".72" stop-color="#3a4436"/><stop offset="1" stop-color="#0a0d09"/>' +
+      '</linearGradient>' +
+      '<radialGradient id="mxBadge" cx=".38" cy=".32" r=".85">' +
+        '<stop offset="0" stop-color="#fef08a"/><stop offset=".55" stop-color="#facc15"/><stop offset="1" stop-color="#b45309"/>' +
+      '</radialGradient>' +
+      '<radialGradient id="mxNoseGlow" cx=".5" cy=".5" r=".5">' +
+        '<stop offset="0" stop-color="rgba(255,255,255,.5)"/><stop offset="1" stop-color="rgba(255,255,255,0)"/>' +
+      '</radialGradient>' +
+      '<pattern id="mxStripes" width="26" height="26" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
+        '<rect width="26" height="26" fill="#facc15"/><rect width="13" height="26" fill="#111827"/>' +
+      '</pattern>' +
+      '<filter id="mxSoft" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7"/></filter>' +
+      '<filter id="mxSoft2" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.2"/></filter>' +
+      '<filter id="mxBrush"><feTurbulence type="fractalNoise" baseFrequency="0.9 0.012" numOctaves="2" seed="7"/>' +
+        '<feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .55 0"/></filter>' +
+      '<clipPath id="mxBodyClip"><path d="' + body + '"/></clipPath>' +
+    '</defs>' +
+
+    /* aleta central traseira (mais escura, atrás) */
+    '<path d="M146,14 L174,14 L188,124 L132,124 Z" fill="#1c231b" stroke="rgba(0,0,0,.6)" stroke-width="2"/>' +
+    '<path d="M160,20 L160,118" stroke="rgba(255,255,255,.14)" stroke-width="3"/>' +
+    /* aletas laterais em perspectiva */
+    '<path d="M130,58 L34,14 L26,98 L118,130 Z" fill="url(#mxFinL)" stroke="rgba(0,0,0,.65)" stroke-width="2.5" stroke-linejoin="round"/>' +
+    '<path d="M190,58 L286,14 L294,98 L202,130 Z" fill="url(#mxFinR)" stroke="rgba(0,0,0,.65)" stroke-width="2.5" stroke-linejoin="round"/>' +
+    '<path d="M122,72 L48,38 L44,90 L112,116 Z" fill="rgba(255,255,255,.07)" stroke="rgba(0,0,0,.35)" stroke-width="1.5"/>' +
+    '<path d="M198,72 L272,38 L276,90 L208,116 Z" fill="rgba(0,0,0,.22)" stroke="rgba(0,0,0,.4)" stroke-width="1.5"/>' +
+    '<path d="M34,14 L130,58" stroke="rgba(254,240,138,.5)" stroke-width="3" stroke-linecap="round"/>' +
+    '<path d="M286,14 L190,58" stroke="rgba(254,240,138,.28)" stroke-width="3" stroke-linecap="round"/>' +
+    '<path d="M48,38 L112,116 M44,90 L122,72" stroke="rgba(0,0,0,.30)" stroke-width="2"/>' +
+    '<path d="M198,72 L276,90 M272,38 L208,116" stroke="rgba(0,0,0,.34)" stroke-width="2"/>' +
+    '<path d="M34,14 L52,20 L44,98 L26,98 Z" fill="rgba(250,204,21,.85)"/>' +
+    '<path d="M286,14 L268,20 L276,98 L294,98 Z" fill="rgba(250,204,21,.55)"/>' +
+    rivetRow(104, 52, 104, 17, 2.6, "#0d110c") + rivetRow(104, 216, 268, 17, 2.6, "#0d110c") +
+    /* cone da cauda + caixa do detonador */
+    '<path d="M122,102 L198,102 L212,146 L108,146 Z" fill="url(#mxTail)" stroke="rgba(0,0,0,.6)" stroke-width="2"/>' +
+    '<rect x="136" y="66" width="48" height="48" rx="9" fill="url(#mxTail)" stroke="rgba(0,0,0,.65)" stroke-width="2.5"/>' +
+    '<rect x="143" y="73" width="34" height="34" rx="6" fill="rgba(0,0,0,.28)" stroke="rgba(255,255,255,.16)"/>' +
+    '<circle cx="145" cy="75" r="3" fill="#0d110c"/><circle cx="175" cy="75" r="3" fill="#0d110c"/>' +
+    '<circle cx="145" cy="105" r="3" fill="#0d110c"/><circle cx="175" cy="105" r="3" fill="#0d110c"/>' +
+    '<circle cx="160" cy="90" r="13" fill="rgba(239,68,68,.35)" filter="url(#mxSoft2)"/>' +
+    '<circle class="mxFuseLight" cx="160" cy="90" r="7.5" fill="#ef4444" stroke="#7f1d1d" stroke-width="2"/>' +
+    '<circle cx="157.5" cy="87.5" r="2.2" fill="rgba(255,255,255,.85)"/>' +
+
+    /* corpo */
+    '<path d="' + body + '" fill="url(#mxBody)"/>' +
+    '<g clip-path="url(#mxBodyClip)">' +
+      '<rect x="40" y="100" width="240" height="370" filter="url(#mxBrush)" opacity=".10"/>' +
+      /* painéis e costuras */
+      '<rect x="40" y="166" width="240" height="10" fill="rgba(0,0,0,.28)"/>' +
+      '<rect x="40" y="176" width="240" height="3" fill="rgba(255,255,255,.20)"/>' +
+      '<rect x="40" y="316" width="240" height="10" fill="rgba(0,0,0,.30)"/>' +
+      '<rect x="40" y="326" width="240" height="3" fill="rgba(255,255,255,.16)"/>' +
+      '<path d="M160,118 C150,220 150,340 160,452" stroke="rgba(0,0,0,.30)" stroke-width="3" fill="none"/>' +
+      '<path d="M163,118 C153,220 153,340 163,452" stroke="rgba(255,255,255,.12)" stroke-width="1.6" fill="none"/>' +
+      /* faixas de advertência */
+      '<rect x="40" y="132" width="240" height="24" fill="url(#mxStripes)" opacity=".94"/>' +
+      '<rect x="40" y="132" width="240" height="3" fill="rgba(0,0,0,.55)"/>' +
+      '<rect x="40" y="153" width="240" height="3" fill="rgba(0,0,0,.55)"/>' +
+      '<rect x="40" y="376" width="240" height="26" fill="url(#mxStripes)" opacity=".94"/>' +
+      '<rect x="40" y="376" width="240" height="3" fill="rgba(0,0,0,.55)"/>' +
+      '<rect x="40" y="399" width="240" height="3" fill="rgba(0,0,0,.55)"/>' +
+      /* arranhões e desgaste */
+      '<path d="M96,214 l26,9 M90,228 l18,5 M214,196 l-20,12 M222,344 l-24,7 M104,348 l20,-6" stroke="rgba(255,255,255,.28)" stroke-width="1.6" stroke-linecap="round"/>' +
+      '<path d="M98,216 l24,8 M216,198 l-18,11" stroke="rgba(0,0,0,.4)" stroke-width="1.2" stroke-linecap="round"/>' +
+      '<ellipse cx="216" cy="292" rx="17" ry="9" fill="rgba(0,0,0,.20)" transform="rotate(24 216 292)"/>' +
+      '<ellipse cx="98" cy="300" rx="12" ry="6" fill="rgba(255,255,255,.10)" transform="rotate(-18 98 300)"/>' +
+      /* sombra cilíndrica + brilho especular */
+      '<rect x="40" y="100" width="240" height="370" fill="url(#mxShade)"/>' +
+      '<ellipse cx="116" cy="252" rx="17" ry="108" fill="rgba(255,255,255,.21)" filter="url(#mxSoft)" transform="rotate(-6 116 252)"/>' +
+      '<ellipse cx="112" cy="232" rx="6" ry="64" fill="rgba(255,255,255,.36)" filter="url(#mxSoft2)" transform="rotate(-6 112 232)"/>' +
+      '<ellipse cx="150" cy="428" rx="42" ry="20" fill="url(#mxNoseGlow)"/>' +
+    '</g>' +
+    '<path d="' + body + '" fill="none" stroke="rgba(0,0,0,.7)" stroke-width="3"/>' +
+    /* luz de borda quente do lado direito */
+    '<path d="M202,120 C234,152 254,206 254,268 C254,350 216,424 164,448" fill="none" stroke="rgba(251,146,60,.55)" stroke-width="3.5" filter="url(#mxSoft2)" stroke-linecap="round"/>' +
+    rivetRow(190, 82, 238, 17.5, 2.7, "#141a12") +
+    rivetRow(342, 88, 232, 18, 2.7, "#141a12") +
+    /* stencil */
+    '<text x="161" y="209" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="27" font-weight="800" letter-spacing="7" fill="rgba(0,0,0,.55)">N.Y.X.</text>' +
+    '<text x="160" y="207" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="27" font-weight="800" letter-spacing="7" fill="#fde68a">N.Y.X.</text>' +
+    /* selo de radiação */
+    '<circle cx="160" cy="264" r="55" fill="#1a2019" stroke="rgba(0,0,0,.7)" stroke-width="3"/>' +
+    '<circle cx="160" cy="264" r="47" fill="url(#mxBadge)" stroke="#92400e" stroke-width="2.5"/>' +
+    '<ellipse cx="141" cy="236" rx="24" ry="13" fill="rgba(255,255,255,.45)" filter="url(#mxSoft2)" transform="rotate(-24 141 236)"/>' +
+    trefoil +
+    '<circle cx="160" cy="264" r="8.5" fill="#111827"/>' +
+    badgeRivets +
+    '<text x="160" y="366" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="19" font-weight="800" letter-spacing="5" fill="#e7e5e4">MK-IX</text>' +
+    '<text x="227" y="236" font-family="ui-monospace,Menlo,monospace" font-size="9.5" letter-spacing="2" fill="rgba(231,229,228,.75)" transform="rotate(90 227 236)">RESENHA-CLASS · Nº005</text>' +
+    /* ponta / espoleta do nariz */
+    '<path d="M132,424 C146,442 174,442 188,424 C178,440 142,440 132,424 Z" fill="rgba(0,0,0,.35)"/>' +
+    '<circle cx="160" cy="440" r="6" fill="#222a20" stroke="rgba(0,0,0,.7)" stroke-width="2"/>' +
+    '<circle cx="158" cy="438" r="1.8" fill="rgba(255,255,255,.7)"/>' +
+    '</svg>';
+  }
+  var BOMB_SVG = buildBombSVG();
+
+  /* ---------- cena em canvas: queda com parallax + explosão volumétrica ---------- */
+  function setupCanvas(canvas) {
+    var ctx = null;
+    try { ctx = canvas.getContext("2d"); } catch (e) {}
+    if (!ctx) return null;
+    var view = { ctx: ctx, W: 360, H: 640 };
+    function resize() {
+      var dpr = Math.min(1.75, window.devicePixelRatio || 1);
+      view.W = window.innerWidth || 360;
+      view.H = window.innerHeight || 640;
+      canvas.width = Math.round(view.W * dpr);
+      canvas.height = Math.round(view.H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    resizeFn = resize;
+    window.addEventListener("resize", resize);
+    return view;
+  }
+  function teardownCanvas() {
+    if (resizeFn) window.removeEventListener("resize", resizeFn);
+    resizeFn = null;
+  }
+
+  /* queda: estrelas/nuvens em parallax, linhas de velocidade, vapor e faíscas */
+  function makeFallScene(view, reduced) {
+    var streaks = [], trail = [];
+    var n = reduced ? 26 : 90;
+    for (var i = 0; i < n; i++) {
+      streaks.push({
+        x: Math.random(), y: Math.random(), z: 0.25 + Math.random() * 0.75,
+        len: 0.02 + Math.random() * 0.07, cloud: Math.random() < 0.22
+      });
+    }
+    return function drawFall(p, bombX, bombY, dt) {
+      var ctx = view.ctx, W = view.W, H = view.H;
+      ctx.clearRect(0, 0, W, H);
+      var speed = 0.25 + p * p * 2.4; /* acelera junto com a bomba */
+      streaks.forEach(function (s) {
+        s.y -= speed * s.z * dt * 0.55;
+        if (s.y < -0.12) { s.y = 1.08; s.x = Math.random(); }
+        var x = s.x * W, y = s.y * H;
+        if (s.cloud) {
+          ctx.beginPath();
+          ctx.fillStyle = "rgba(203,213,225," + (0.05 + 0.10 * s.z) + ")";
+          ctx.ellipse(x, y, 34 * s.z + 14, 11 * s.z + 5, 0, 0, Math.PI * 2);
+          ctx.ellipse(x + 22 * s.z, y + 4, 24 * s.z + 9, 9 * s.z + 4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.strokeStyle = "rgba(226,232,240," + (0.16 + 0.5 * s.z * p) + ")";
+          ctx.lineWidth = 1 + 1.6 * s.z;
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y + s.len * H * (0.4 + p));
+          ctx.stroke();
+        }
+      });
+      /* rastro de vapor + faíscas saindo da cauda */
+      if (!reduced || Math.random() < 0.4) {
+        for (var k = 0; k < (reduced ? 1 : 3); k++) {
+          trail.push({
+            x: bombX + (Math.random() - 0.5) * 26, y: bombY,
+            vx: (Math.random() - 0.5) * 34, vy: -(50 + Math.random() * 90) * (0.4 + p),
+            r: 3 + Math.random() * 8, life: 0, ttl: 0.7 + Math.random() * 0.9,
+            spark: Math.random() < 0.4
+          });
+        }
+      }
+      trail = trail.filter(function (t) { return t.life < t.ttl; });
+      trail.forEach(function (t) {
+        t.life += dt;
+        t.x += t.vx * dt; t.y += t.vy * dt; t.r += 13 * dt;
+        var q = 1 - t.life / t.ttl;
+        ctx.beginPath();
+        if (t.spark) ctx.fillStyle = "rgba(255," + Math.round(160 + 70 * q) + ",70," + (0.95 * q) + ")";
+        else ctx.fillStyle = "rgba(203,213,225," + (0.30 * q) + ")";
+        ctx.arc(t.x, t.y, t.spark ? Math.max(0.6, t.r * 0.24 * q) : t.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    };
+  }
+
+/*EXPLODE-BEGIN*/
+  /* ---------- explosão procedural: sprites de fumaça/fogo por ruído fractal ----------
+     Nada de círculo liso: cada puff é um sprite pré-renderizado com alpha erodido
+     por fBm, textura interna e sombreamento direcional assado no sprite.
+     O estado das partículas é função analítica do tempo (draw(el)), então
+     queda de frame não acumula erro e dá pra renderizar qualquer instante. */
+  var nukeSprites = null;
+  var nukeSpriteJobs = null;
+
+  function mulberry32(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function smooth01(v) { v = clamp(v, 0, 1); return v * v * (3 - 2 * v); }
+  function easeOut(v) { v = clamp(v, 0, 1); return 1 - Math.pow(1 - v, 3); }
+
+  /* value-noise com grade permutada + fBm */
+  function makeNoise(rand) {
+    var perm = new Uint8Array(512), vals = new Float32Array(256), i, j, tmp;
+    for (i = 0; i < 256; i++) { perm[i] = i; vals[i] = rand(); }
+    for (i = 255; i > 0; i--) { j = (rand() * (i + 1)) | 0; tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp; }
+    for (i = 0; i < 256; i++) perm[256 + i] = perm[i];
+    function lattice(ix, iy) { return vals[perm[(perm[ix & 255] + iy) & 255]]; }
+    function noise(x, y) {
+      var ix = Math.floor(x), iy = Math.floor(y);
+      var fx = x - ix, fy = y - iy;
+      var sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      var a = lattice(ix, iy), b = lattice(ix + 1, iy), c = lattice(ix, iy + 1), d = lattice(ix + 1, iy + 1);
+      return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+    }
+    return function fbm(x, y, oct) {
+      var sum = 0, amp = 0.55, norm = 0, f = 1;
+      for (var o = 0; o < oct; o++) {
+        sum += amp * noise(x * f, y * f);
+        norm += amp; amp *= 0.52; f *= 2.03;
+      }
+      return sum / norm;
+    };
+  }
+
+  function rampColor(stops, t) {
+    t = clamp(t, 0, 1) * (stops.length - 1);
+    var i = Math.min(stops.length - 2, Math.floor(t)), f = t - i;
+    var a = stops[i], b = stops[i + 1];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+  }
+
+  var NUKE_PALETTES = {
+    smokeDark: [[13, 11, 10], [36, 30, 26], [70, 60, 50], [108, 94, 78]],
+    smoke:     [[20, 17, 14], [48, 41, 34], [88, 76, 62], [132, 116, 96]],
+    lit:       [[34, 18, 11], [92, 50, 25], [172, 100, 47], [230, 162, 94]],
+    fire:      [[84, 14, 2], [190, 50, 4], [244, 122, 10], [255, 186, 54], [255, 236, 176]],
+    dust:      [[22, 18, 14], [54, 44, 33], [92, 76, 57], [130, 112, 86]]
+  };
+
+  function makePuffSprite(rand, palette, isFire) {
+    var S = 144, G = 60;
+    var cv = document.createElement("canvas");
+    cv.width = S; cv.height = S;
+    var cx2 = cv.getContext("2d");
+    var img = cx2.createImageData(S, S);
+    var data = img.data;
+    var fbm = makeNoise(rand);
+    var fbm2 = makeNoise(rand);
+    var freq = 3.1 + rand() * 1.6;
+    var ox = rand() * 40, oy = rand() * 40;
+    var squash = 0.82 + rand() * 0.3;
+    var warp = 0.55 + rand() * 0.5;
+    /* campos de ruído em grade baixa; o pixel final só interpola (rápido) */
+    var densF = new Float32Array(G * G), detF = new Float32Array(G * G);
+    for (var gy = 0; gy < G; gy++) {
+      for (var gx = 0; gx < G; gx++) {
+        var nx = (gx / (G - 1)) * freq + ox, ny = (gy / (G - 1)) * freq + oy;
+        var wx = fbm2(nx * 0.7 + 13.7, ny * 0.7 + 4.2, 2) - 0.5;
+        var wy = fbm2(nx * 0.7 + 71.3, ny * 0.7 + 29.9, 2) - 0.5;
+        densF[gy * G + gx] = fbm(nx + wx * warp * 2.2, ny + wy * warp * 2.2, 4);
+        detF[gy * G + gx] = fbm(nx * 2.6 + 51.1, ny * 2.6 + 17.4, 2);
+      }
+    }
+    function sample(F, fx, fy) {
+      fx = clamp(fx, 0, G - 1.001); fy = clamp(fy, 0, G - 1.001);
+      var ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
+      var a = F[iy * G + ix], b = F[iy * G + ix + 1], c = F[(iy + 1) * G + ix], d = F[(iy + 1) * G + ix + 1];
+      return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
+    }
+    var lightOff = G * 0.055;
+    for (var y = 0; y < S; y++) {
+      for (var x = 0; x < S; x++) {
+        var u = (x / S) * 2 - 1, v = ((y / S) * 2 - 1) / squash;
+        var r = Math.sqrt(u * u + v * v);
+        if (r > 1.04) continue;
+        var fx = (x / S) * (G - 1), fy = (y / S) * (G - 1);
+        var d = sample(densF, fx, fy);
+        var dens = d * 0.78 + sample(detF, fx, fy) * 0.34;
+        var a = clamp((dens * 1.28 - r * r * 1.12 - 0.10) * 3.4, 0, 1);
+        a *= smooth01((1.02 - r) / 0.16);
+        if (a <= 0.003) continue;
+        var dL = sample(densF, fx - lightOff * 0.7, fy - lightOff);
+        var shade = clamp(0.5 + (d - dL) * 3.4, 0, 1);
+        var t;
+        if (isFire) {
+          var core = clamp(0.90 - r * 1.5 + (dens - 0.55) * 1.0, 0, 1);
+          t = core * 0.8 + shade * 0.2;
+        } else {
+          t = clamp(shade * 0.72 + dens * 0.42 - r * 0.16, 0, 1);
+        }
+        var col = rampColor(palette, t);
+        var idx = (y * S + x) * 4;
+        data[idx] = col[0]; data[idx + 1] = col[1]; data[idx + 2] = col[2];
+        data[idx + 3] = Math.round(255 * Math.pow(a, 0.82));
+      }
+    }
+    cx2.putImageData(img, 0, 0);
+    return cv;
+  }
+
+  function spriteJobList() {
+    var jobs = [], i;
+    for (i = 0; i < 5; i++) jobs.push(["smoke", NUKE_PALETTES.smoke, false]);
+    for (i = 0; i < 3; i++) jobs.push(["smokeDark", NUKE_PALETTES.smokeDark, false]);
+    for (i = 0; i < 3; i++) jobs.push(["lit", NUKE_PALETTES.lit, false]);
+    for (i = 0; i < 3; i++) jobs.push(["fire", NUKE_PALETTES.fire, true]);
+    for (i = 0; i < 2; i++) jobs.push(["dust", NUKE_PALETTES.dust, false]);
+    return jobs;
+  }
+  function buildSomeSprites(maxJobs) {
+    if (!nukeSprites) nukeSprites = { smoke: [], smokeDark: [], lit: [], fire: [], dust: [] };
+    if (!nukeSpriteJobs) nukeSpriteJobs = spriteJobList();
+    var rand = mulberry32(0x9E3779B9);
+    /* avança o RNG até a posição atual pra os sprites serem sempre os mesmos */
+    var done = 16 - nukeSpriteJobs.length;
+    for (var s = 0; s < done * 977; s++) rand();
+    var n = 0;
+    while (nukeSpriteJobs.length && n < maxJobs) {
+      var job = nukeSpriteJobs.shift();
+      nukeSprites[job[0]].push(makePuffSprite(rand, job[1], job[2]));
+      n++;
+    }
+    return nukeSpriteJobs.length === 0;
+  }
+  function ensureSprites() { buildSomeSprites(99); return nukeSprites; }
+  /* pré-gera durante a contagem, em fatias, pra não travar o disparo */
+  function primeSprites() {
+    if (nukeSprites && nukeSpriteJobs && !nukeSpriteJobs.length) return;
+    var step = function () {
+      if (!buildSomeSprites(1)) later(step, 80);
+    };
+    later(step, 30);
+  }
+
+  function drawPuff(ctx, sprite, x, y, size, rot, alpha) {
+    if (alpha <= 0.004 || size <= 1) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.translate(x, y);
+    if (rot) ctx.rotate(rot);
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    ctx.restore();
+  }
+
+  function createExplosion(seed, reduced) {
+    var spr = ensureSprites();
+    var rand = mulberry32(seed || 1234567);
+    var i;
+    var cap = [], stem = [], skirt = [], fire = [], sparks = [], debris = [], ash = [], embers = [];
+    var nCap = reduced ? 80 : 168, nStem = reduced ? 60 : 124, nSkirt = reduced ? 30 : 64;
+    for (i = 0; i < nCap; i++) {
+      var th = rand() * Math.PI * 2;
+      cap.push({
+        th: th, dist: Math.pow(rand(), 0.62), size: 0.40 + rand() * 0.58,
+        birth: 0.10 + rand() * 1.35, roll: (rand() - 0.5) * 1.5, psi: rand() * 6.28,
+        spin: (rand() - 0.5) * 0.5, rot: rand() * 6.28, idx: (rand() * 5) | 0,
+        heatJit: 0.75 + rand() * 0.55, alpha: 0.62 + rand() * 0.38
+      });
+    }
+    cap.sort(function (a, b) { return Math.sin(a.th) - Math.sin(b.th); });
+    for (i = 0; i < nStem; i++) {
+      stem.push({
+        birth: Math.pow(rand(), 1.12) * 3.8, dur: 1.8 + rand() * 1.15,
+        off: (rand() * 2 - 1), size: 0.55 + rand() * 0.75,
+        swirl: 1.6 + rand() * 2.2, phase: rand() * 6.28,
+        spin: (rand() - 0.5) * 0.9, rot: rand() * 6.28, idx: (rand() * 5) | 0,
+        alpha: 0.6 + rand() * 0.4
+      });
+    }
+    for (i = 0; i < nSkirt; i++) {
+      skirt.push({
+        dir: rand() < 0.5 ? -1 : 1, birth: 0.04 + rand() * 1.15,
+        speed: 0.06 + Math.pow(rand(), 1.4) * 0.92, size: 0.07 + rand() * 0.11,
+        yOff: (rand() - 0.3) * 0.045, rot: rand() * 6.28, idx: (rand() * 2) | 0,
+        alpha: 0.26 + rand() * 0.3
+      });
+    }
+    for (i = 0; i < (reduced ? 20 : 44); i++) {
+      var fa = rand() * Math.PI * 2;
+      fire.push({
+        th: fa, dist: Math.pow(rand(), 0.7), size: 0.42 + rand() * 0.6,
+        rot: rand() * 6.28, spin: (rand() - 0.5) * 1.6, idx: (rand() * 3) | 0,
+        rise: 0.7 + rand() * 0.6
+      });
+    }
+    for (i = 0; i < (reduced ? 50 : 140); i++) {
+      var sa = -Math.PI * (0.04 + rand() * 0.92), ss = 180 + rand() * 640;
+      sparks.push({ vx: Math.cos(sa) * ss, vy: Math.sin(sa) * ss, ttl: 0.7 + rand() * 1.9, w: 0.8 + rand() * 1.8 });
+    }
+    for (i = 0; i < (reduced ? 18 : 48); i++) {
+      var da = -Math.PI * (0.10 + rand() * 0.8), ds = 170 + rand() * 520;
+      debris.push({ vx: Math.cos(da) * ds, vy: Math.sin(da) * ds, w: 1.8 + rand() * 5, h: 1.4 + rand() * 3.2,
+        rot: rand() * 6.28, vr: (rand() - 0.5) * 13, ttl: 2.4 + rand() * 1.8 });
+    }
+    for (i = 0; i < (reduced ? 26 : 64); i++) {
+      ash.push({ x: rand(), birth: 1.5 + rand() * 2.6, vy: 24 + rand() * 44, ph: rand() * 6.28, r: 0.9 + rand() * 2.1 });
+      embers.push({ x: (rand() - 0.5) * 0.3, birth: rand() * 2.4, vy: 90 + rand() * 260, ph: rand() * 6.28, r: 0.8 + rand() * 2.0, ttl: 1.6 + rand() * 2.2 });
+    }
+    return function draw(ctx, W, H, el) {
+      var cx = W / 2, groundY = H * 0.80, unit = Math.min(W, H);
+      ctx.clearRect(0, 0, W, H);
+      var fadeAll = 1 - smooth01((el - 4.15) / 1.45);
+      if (fadeAll <= 0) return;
+      var grow = easeOut(el / 2.7);
+      var rise = easeOut(el / 3.3);
+      var capRx = Math.min(W * 0.445, unit * 0.52) * (0.30 + 0.70 * grow);
+      var capRy = capRx * 0.44;
+      var capY = lerp(groundY - H * 0.09, H * 0.31, rise);
+      var stemHalf = capRx * 0.45;
+      var wind = el * W * 0.0035;
+
+      /* clarão inicial */
+      if (el < 0.42 && !reduced) {
+        var fa2 = 0.38 * (1 - el / 0.42);
+        var fg = ctx.createRadialGradient(cx, groundY - H * 0.05, 0, cx, groundY - H * 0.05, Math.max(W, H) * 0.95);
+        fg.addColorStop(0, "rgba(255,255,244," + fa2 + ")");
+        fg.addColorStop(0.3, "rgba(255,214,118," + fa2 * 0.75 + ")");
+        fg.addColorStop(1, "rgba(255,110,36,0)");
+        ctx.fillStyle = fg; ctx.fillRect(0, 0, W, H);
+      }
+
+      /* anel de choque irregular + brilho no chão */
+      if (el < 1.25) {
+        var rt = el / 1.25;
+        ctx.beginPath();
+        for (var k = 0; k <= 64; k++) {
+          var ang = (k / 64) * Math.PI * 2;
+          var wob = 1 + 0.045 * Math.sin(ang * 7 + el * 9) + 0.03 * Math.sin(ang * 13 - el * 14);
+          var rx = rt * W * 0.72 * wob, ry = rx * 0.30;
+          var px = cx + Math.cos(ang) * rx, py = groundY + Math.sin(ang) * ry;
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = "rgba(255,232,196," + (0.20 * (1 - rt) * (reduced ? 0.5 : 1)) + ")";
+        ctx.lineWidth = 1.5 + 9 * (1 - rt);
+        ctx.stroke();
+      }
+      if (el < 2.6) {
+        var gg = ctx.createRadialGradient(cx, groundY, 0, cx, groundY, capRx * 1.35);
+        var ga = 0.30 * Math.exp(-el / 0.9) * fadeAll;
+        gg.addColorStop(0, "rgba(255,176,66," + ga + ")");
+        gg.addColorStop(0.55, "rgba(234,88,12," + ga * 0.45 + ")");
+        gg.addColorStop(1, "rgba(154,52,18,0)");
+        ctx.save();
+        ctx.translate(cx, groundY); ctx.scale(1, 0.30); ctx.translate(-cx, -groundY);
+        ctx.fillStyle = gg;
+        ctx.beginPath(); ctx.arc(cx, groundY, capRx * 1.35, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      /* sombra/queimado sob a base */
+      var scorch = ctx.createRadialGradient(cx, groundY + 4, 0, cx, groundY + 4, capRx * 1.25);
+      scorch.addColorStop(0, "rgba(8,6,5," + 0.45 * smooth01(el / 0.8) * fadeAll + ")");
+      scorch.addColorStop(1, "rgba(8,6,5,0)");
+      ctx.save();
+      ctx.translate(cx, groundY); ctx.scale(1, 0.26); ctx.translate(-cx, -groundY);
+      ctx.fillStyle = scorch;
+      ctx.beginPath(); ctx.arc(cx, groundY + 4, capRx * 1.25, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      /* saia de poeira rolando pelo chão */
+      for (i = 0; i < skirt.length; i++) {
+        var sk = skirt[i], sage = el - sk.birth;
+        if (sage <= 0) continue;
+        var sq = easeOut(sage / 2.3);
+        var sx = cx + sk.dir * (unit * 0.04 + sq * sk.speed * W * 0.62);
+        var ssize = unit * sk.size * (0.6 + sq * 1.55);
+        var salpha = sk.alpha * smooth01(sage / 0.3) * (1 - smooth01((sage - 2.2) / 1.8)) * fadeAll;
+        drawPuff(ctx, spr.dust[sk.idx], sx, groundY - ssize * 0.20 - sk.yOff * H,
+          ssize, sk.rot + sk.dir * sage * 0.55, salpha);
+      }
+
+      /* tronco turbulento: coluna de puffs subindo e girando */
+      for (i = 0; i < stem.length; i++) {
+        var st = stem[i], age = el - st.birth;
+        if (age <= 0) continue;
+        var q = age / st.dur;
+        if (q > 1.12) continue;
+        var yTop = capY + capRy * 0.62;
+        var sy = lerp(groundY + unit * 0.02, yTop, easeOut(Math.min(1, q)));
+        var spread = 0.52 + 0.55 * Math.pow(2 * Math.min(1, q) - 1, 2);
+        var sx2 = cx + st.off * stemHalf * spread +
+          Math.sin(age * st.swirl + st.phase) * unit * 0.022 + wind * q;
+        var ssize2 = stemHalf * 2 * st.size * (0.62 + q * 0.85);
+        var salpha2 = st.alpha * (0.25 + 0.75 * Math.pow(Math.sin(Math.PI * clamp(q, 0, 1)), 0.4)) *
+          smooth01(age / 0.22) * fadeAll;
+        var heat = clamp(Math.exp(-el / 1.35) * (1.1 - q * 0.75) + Math.exp(-age / 0.45) * 0.35, 0, 1);
+        var dark = Math.abs(st.off) < 0.34;
+        var base = dark ? spr.smokeDark[st.idx % 3] : spr.smoke[st.idx];
+        drawPuff(ctx, base, sx2, sy, ssize2, st.rot + age * st.spin, salpha2 * 0.94);
+        if (heat > 0.05) {
+          ctx.globalCompositeOperation = "lighter";
+          drawPuff(ctx, spr.lit[st.idx % 3], sx2, sy - ssize2 * 0.06, ssize2 * 0.92,
+            st.rot + age * st.spin, salpha2 * heat * 0.55);
+          ctx.globalCompositeOperation = "source-over";
+        }
+      }
+
+      /* sombra profunda sob o chapéu */
+      if (el > 0.5) {
+        var shg = ctx.createRadialGradient(cx, capY + capRy * 0.55, 0, cx, capY + capRy * 0.55, capRx * 1.02);
+        shg.addColorStop(0, "rgba(6,5,4," + 0.5 * smooth01((el - 0.5) / 1.2) * fadeAll + ")");
+        shg.addColorStop(1, "rgba(6,5,4,0)");
+        ctx.save();
+        ctx.translate(cx, capY + capRy * 0.55); ctx.scale(1, 0.42); ctx.translate(-cx, -(capY + capRy * 0.55));
+        ctx.fillStyle = shg;
+        ctx.beginPath(); ctx.arc(cx, capY + capRy * 0.55, capRx * 1.02, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      /* chapéu em couve-flor, rolando toroidal, esfriando com a idade */
+      for (i = 0; i < cap.length; i++) {
+        var cp = cap[i], cage = el - cp.birth;
+        if (cage <= 0) continue;
+        var crr = cp.dist * (0.22 + 0.78 * easeOut(cage / 1.9));
+        var psi = cp.psi + cage * (0.55 + cp.roll);
+        var edge = Math.abs(Math.cos(cp.th));
+        var rollX = Math.cos(psi) * capRx * 0.055 * (0.4 + edge);
+        var rollY = Math.sin(psi) * capRy * 0.30 * (0.35 + edge * 0.85);
+        var px2 = cx + Math.cos(cp.th) * crr * capRx + rollX + wind;
+        var py2 = capY + Math.sin(cp.th) * crr * capRy + rollY - Math.max(0, cage - 1.6) * H * 0.006;
+        var psize = capRx * cp.size * (1.12 - cp.dist * 0.34) * (0.5 + 0.5 * easeOut(cage / 1.25)) *
+          (1 + Math.max(0, cage - 2.4) * 0.14);
+        var palpha = cp.alpha * smooth01(cage / 0.4) * fadeAll *
+          (1 - smooth01((cage - 3.6) / 1.7) * 0.75);
+        var cheat = clamp(Math.exp(-cage / 1.05) * Math.exp(-Math.max(0, el - 1.15) / 0.75) * cp.heatJit * (1.25 - cp.dist * 0.8), 0, 1);
+        var under = Math.sin(cp.th) > 0.28;
+        var sprite;
+        if (cheat > 0.52) sprite = spr.fire[cp.idx % 3];
+        else if (cheat > 0.20) sprite = spr.lit[cp.idx % 3];
+        else sprite = under ? spr.smokeDark[cp.idx % 3] : spr.smoke[cp.idx];
+        if (cheat > 0.52) ctx.globalCompositeOperation = "lighter";
+        drawPuff(ctx, sprite, px2, py2, psize, cp.rot + cage * cp.spin, palpha);
+        ctx.globalCompositeOperation = "source-over";
+        /* rim light quente na borda superior enquanto esfria */
+        if (cheat > 0.04 && cheat <= 0.52 && Math.sin(cp.th) < 0.1) {
+          ctx.globalCompositeOperation = "lighter";
+          drawPuff(ctx, spr.lit[cp.idx % 3], px2, py2 - psize * 0.10, psize * 0.9,
+            cp.rot + cage * cp.spin, palpha * cheat * 0.5);
+          ctx.globalCompositeOperation = "source-over";
+        }
+      }
+
+      /* bola de fogo turbulenta (aditiva) subindo e virando fumaça */
+      if (el < 1.7) {
+        var fq = easeOut(el / 1.45);
+        var fy = lerp(groundY - H * 0.045, capY + capRy * 0.2, fq);
+        var fr = unit * (0.11 + 0.25 * easeOut(el / 0.85)) * (el > 0.95 ? Math.max(0.25, 1 - (el - 0.95) / 1.1) : 1);
+        var falpha = (1 - smooth01((el - 0.85) / 0.85)) * fadeAll;
+        var glow = ctx.createRadialGradient(cx, fy, 0, cx, fy, fr * 1.9);
+        glow.addColorStop(0, "rgba(255,240,190," + 0.5 * falpha + ")");
+        glow.addColorStop(0.38, "rgba(249,140,30," + 0.26 * falpha + ")");
+        glow.addColorStop(0.72, "rgba(220,90,20," + 0.10 * falpha + ")");
+        glow.addColorStop(1, "rgba(194,65,12,0)");
+        ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(cx, fy, fr * 1.9, 0, Math.PI * 2); ctx.fill();
+        for (i = 0; i < fire.length; i++) {
+          var fp = fire[i];
+          var frr = fp.dist * fr * (0.35 + 0.65 * easeOut(el / 0.7));
+          var fx = cx + Math.cos(fp.th) * frr;
+          var fy2 = fy + Math.sin(fp.th) * frr * 0.82 - el * H * 0.02 * fp.rise;
+          drawPuff(ctx, spr.fire[fp.idx], fx, fy2, fr * fp.size * 1.4,
+            fp.rot + el * fp.spin, 0.42 * falpha);
+        }
+        ctx.globalCompositeOperation = "source-over";
+      }
+
+      /* faíscas com trilha, brasas subindo, detritos, cinzas */
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+      for (i = 0; i < sparks.length; i++) {
+        var sp2 = sparks[i];
+        if (el > sp2.ttl) continue;
+        var grav = H * 0.62;
+        var px3 = cx + sp2.vx * el * (unit / 412);
+        var py3 = groundY + sp2.vy * el * (unit / 412) + 0.5 * grav * el * el * 0.55;
+        if (py3 > groundY + 8) continue;
+        var sq2 = 1 - el / sp2.ttl;
+        ctx.beginPath();
+        ctx.strokeStyle = "rgba(255," + Math.round(140 + 100 * sq2) + ",52," + (0.9 * sq2 * fadeAll) + ")";
+        ctx.lineWidth = sp2.w * sq2 + 0.4;
+        ctx.moveTo(px3 - sp2.vx * 0.028 * (unit / 412), py3 - (sp2.vy + grav * el * 0.55) * 0.028 * (unit / 412));
+        ctx.lineTo(px3, py3);
+        ctx.stroke();
+      }
+      for (i = 0; i < embers.length; i++) {
+        var em = embers[i], eage = el - em.birth;
+        if (eage <= 0 || eage > em.ttl) continue;
+        var eq = 1 - eage / em.ttl;
+        var ex = cx + em.x * W + Math.sin(eage * 3.1 + em.ph) * unit * 0.03 + wind;
+        var ey = groundY - eage * em.vy * (H / 915) - rise * H * 0.12;
+        ctx.beginPath();
+        ctx.fillStyle = "rgba(255," + Math.round(120 + 110 * eq) + ",44," + (0.85 * eq * fadeAll) + ")";
+        ctx.arc(ex, ey, em.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalCompositeOperation = "source-over";
+      for (i = 0; i < debris.length; i++) {
+        var db = debris[i];
+        if (el > db.ttl) continue;
+        var dx = cx + db.vx * el * (unit / 412);
+        var dy = groundY + db.vy * el * (unit / 412) + 0.5 * H * 0.85 * el * el * 0.6;
+        if (dy > groundY + 10) continue;
+        ctx.save();
+        ctx.translate(dx, dy); ctx.rotate(db.rot + db.vr * el);
+        ctx.globalAlpha = clamp(1.3 - el / db.ttl, 0, 0.95) * fadeAll;
+        ctx.fillStyle = el < 0.7 ? "#3a2418" : "#211b17";
+        ctx.fillRect(-db.w / 2, -db.h / 2, db.w, db.h);
+        ctx.restore();
+      }
+      for (i = 0; i < ash.length; i++) {
+        var as = ash[i], aage = el - as.birth;
+        if (aage <= 0) continue;
+        var ax = as.x * W + Math.sin(aage * 1.7 + as.ph) * 22 + wind * 1.4;
+        var ay = -8 + aage * as.vy * (H / 915) + rise * H * 0.1;
+        if (ay > H) continue;
+        ctx.beginPath();
+        ctx.fillStyle = "rgba(178,168,154," + (0.24 * fadeAll * smooth01(aage / 0.6)) + ")";
+        ctx.arc(ax, ay, as.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+  }
+
+
+  /* ---------- terremoto: tensão na queda + chacoalho no BOOM ----------
+     Shake da tela inteira numa linha do tempo só (queda + explosão):
+     - QUEDA (contagem): tremor leve contínuo de tensão, ~1,5px no 5
+       crescendo até ~8,5px no 1, frequência subindo junto, com um
+       impulso curto a cada número da contagem por cima. Sensação de
+       chão vibrando enquanto a bomba desce.
+     - BOOM: chacoalho BEM forte (pico ~72px, rotação ~2°, blur breve
+       no pico) a ponto de não dar pra ler nada, decaindo exponencial-
+       mente durante toda a vida do cogumelo (BOOM_MS) até zero exato
+       no fim, sem salto. A fase é contínua entre queda e BOOM (o
+       impacto é o mesmo vetor de deslocamento amplificado de repente).
+     Tudo analítico em função do tempo (senoides somadas com fase
+     integrada), sem jitter aleatório por frame. Roda INDEPENDENTE de
+     prefers-reduced-motion (exceção deliberada, pedido explícito). */
+  /*QUAKE-BEGIN*/
+  var QUAKE_PEAK_PX = 72;      /* amplitude máxima no impacto: chacoalha tudo */
+  var QUAKE_PEAK_DEG = 2.0;    /* rotação máxima no impacto */
+  var QUAKE_FALL_MIN_PX = 1.5; /* tremor de tensão no início da queda (no 5) */
+  var QUAKE_FALL_MAX_PX = 8.5; /* tremor de tensão no fim da queda (no 1) */
+  var QUAKE_BLUR_PX = 2.6;     /* blur só no pico do BOOM, decai em ~1s */
+  function quakeAmp(el, fallSec, boomSec) {
+    if (el < 0 || el >= fallSec + boomSec) return 0;
+    if (el < fallSec) {
+      var p = fallSec > 0 ? el / fallSec : 1;
+      var base = QUAKE_FALL_MIN_PX +
+        (QUAKE_FALL_MAX_PX - QUAKE_FALL_MIN_PX) * Math.pow(p, 1.6);
+      /* entrada suave nos primeiros ~0,35s (sem tranco ao começar) */
+      base *= smooth01(el / 0.35);
+      /* impulso curto a cada número da contagem (5 passos), crescendo */
+      var stepSec = fallSec / 5;
+      for (var i = 0; i < 5; i++) {
+        var dt = el - i * stepSec;
+        if (dt >= 0 && dt < 0.45) {
+          base += (1.5 + i * 0.9) * Math.exp(-dt / 0.09);
+        }
+      }
+      return base;
+    }
+    var bt = el - fallSec, bp = bt / boomSec;
+    var env = Math.exp(-3.0 * bp);
+    /* cauda suave: zera de verdade no fim em vez de cortar de ~3px pra 0 */
+    var tail = bp < 0.82 ? 1 : 1 - smooth01((bp - 0.82) / 0.18);
+    return QUAKE_PEAK_PX * env * tail;
+  }
+  /* smooth01 já existe no módulo (sprites) e é reutilizado aqui */
+  /* Fase integrada e contínua: na queda a frequência SOBE linearmente
+     (fFall0 -> fFall1); no BOOM ela salta pro pico e CAI exponencial-
+     mente (fBoom0 -> fEnd, tau). A fase do BOOM continua da fase final
+     da queda, então não há teleporte de posição na transição. */
+  function quakePhase(el, fallSec, fFall0, fFall1, fBoom0, fEnd, tau) {
+    if (el < fallSec) {
+      return fFall0 * el + (fFall1 - fFall0) * el * el / (2 * fallSec);
+    }
+    var bt = el - fallSec;
+    var fallPhase = fFall0 * fallSec + (fFall1 - fFall0) * fallSec / 2;
+    return fallPhase + fEnd * bt + (fBoom0 - fEnd) * tau * (1 - Math.exp(-bt / tau));
+  }
+  function quakeAt(el, fallSec, boomSec) {
+    var amp = quakeAmp(el, fallSec, boomSec);
+    if (!amp) return { x: 0, y: 0, rot: 0, scale: 1, blur: 0, amp: 0 };
+    var TAU = Math.PI * 2;
+    var phX = quakePhase(el, fallSec, 3.0, 6.5, 11, 2.2, 1.4);
+    var phY = quakePhase(el, fallSec, 2.6, 5.8, 9.5, 1.9, 1.5);
+    var phR = quakePhase(el, fallSec, 2.0, 4.2, 6, 1.4, 1.6);
+    var x = amp * (0.72 * Math.cos(TAU * phX) + 0.28 * Math.cos(TAU * 1.61 * phX + 1.3));
+    var y = amp * 0.82 * (0.68 * Math.sin(TAU * phY + 0.7) + 0.32 * Math.sin(TAU * 2.11 * phY + 2.1));
+    var inBoom = el >= fallSec;
+    var envN = inBoom ? amp / QUAKE_PEAK_PX : 0;
+    var fallP = inBoom ? 1 : (fallSec > 0 ? el / fallSec : 1);
+    var rotAmp = inBoom ? QUAKE_PEAK_DEG * envN : 0.10 + 0.25 * fallP;
+    var rot = rotAmp *
+      (0.7 * Math.cos(TAU * phR + 0.4) + 0.3 * Math.cos(TAU * 1.61 * phR + 1.9));
+    /* zoom de compensação pra não revelar bordas vazias ao chacoalhar:
+       leve na queda, ~6,5% no pico do BOOM decaindo junto */
+    var scale = inBoom ? 1 + 0.065 * Math.pow(envN, 0.8)
+                       : 1 + 0.004 + 0.008 * fallP;
+    /* blur só no pico do BOOM (reforça o "não dá pra ler nada"):
+       2,6px no impacto, <0,2px em 1s, zero em ~1,4s — custo breve */
+    var blur = 0;
+    if (inBoom) {
+      blur = QUAKE_BLUR_PX * Math.exp(-(el - fallSec) / 0.35);
+      if (blur < 0.05) blur = 0;
+    }
+    return { x: x, y: y, rot: rot, scale: scale, blur: blur, amp: amp };
+  }
+  /*QUAKE-END*/
+
+  function startQuake(reduced, fallMs) {
+    stopQuake();
+    /* O terremoto roda INDEPENDENTE de prefers-reduced-motion: o tremor
+       forte foi pedido explicitamente pelo usuário (mais de uma vez) e o
+       gate fazia ele nunca tremer no aparelho dele, enquanto o efeito
+       "tremor" antigo (body.shake, sem gate) funcionava. As outras
+       suavizações de reduced-motion (flash, partículas, sirene) ficam.
+       O parâmetro segue só por compatibilidade com o call-site. */
+    var body = document.body;
+    /* neutraliza animações CSS concorrentes no body: uma animação ativa
+       (body.shake do efeito tremor, ou mxNukeTick com fill both) sobrescreve
+       o transform inline do terremoto enquanto roda. */
+    body.classList.remove("shake");
+    body.classList.remove("mxNukeTick");
+    quakePrev = {
+      transform: body.style.transform || "",
+      transformOrigin: body.style.transformOrigin || "",
+      willChange: body.style.willChange || "",
+      filter: body.style.filter || ""
+    };
+    body.classList.add("mxNukeQuake");
+    var fallSec = (fallMs || 0) / 1000;
+    var boomSec = BOOM_MS / 1000;
+    var totalSec = fallSec + boomSec;
+    var blurOn = false;
+    var t0 = performance.now();
+    var frame = function (t) {
+      var el = (t - t0) / 1000;
+      if (el >= totalSec || !active) { stopQuake(); return; }
+      var q = quakeAt(el, fallSec, boomSec);
+      body.style.transform =
+        "translate3d(" + q.x.toFixed(2) + "px," + q.y.toFixed(2) + "px,0) " +
+        "rotate(" + q.rot.toFixed(3) + "deg) scale(" + q.scale.toFixed(4) + ")";
+      /* filter no body inteiro é caro: só enquanto o blur do pico dura */
+      if (q.blur > 0) {
+        body.style.filter = "blur(" + q.blur.toFixed(2) + "px)";
+        blurOn = true;
+      } else if (blurOn) {
+        body.style.filter = quakePrev ? quakePrev.filter : "";
+        blurOn = false;
+      }
+      quakeRaf = requestAnimationFrame(frame);
+    };
+    quakeRaf = requestAnimationFrame(frame);
+  }
+  /* vibração do BOOM acompanhando o envelope: pancada longa no pico,
+     pulsos cada vez mais curtos e espaçados até o cogumelo sumir */
+  function quakeBoomVibrate() {
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate([500, 30, 600, 50, 450, 80, 320, 120, 220, 180,
+                           150, 260, 90, 420, 50, 700, 30]);
+      } catch (e) {}
+    }
+  }
+  function stopQuake() {
+    if (quakeRaf) cancelAnimationFrame(quakeRaf);
+    quakeRaf = 0;
+    if (quakePrev) {
+      document.body.style.transform = quakePrev.transform;
+      document.body.style.transformOrigin = quakePrev.transformOrigin;
+      document.body.style.willChange = quakePrev.willChange;
+      document.body.style.filter = quakePrev.filter;
+      quakePrev = null;
+    }
+    document.body.classList.remove("mxNukeQuake");
+    if (navigator.vibrate) { try { navigator.vibrate(0); } catch (e) {} }
+  }
+
+  function runExplosion(view, reduced) {
+    var draw = createExplosion((Date.now() & 0xffffff) ^ 0x51ab, reduced);
+    var t0 = performance.now();
+    function frame(t) {
+      var el = (t - t0) / 1000;
+      draw(view.ctx, view.W, view.H, el);
+      if (el * 1000 < BOOM_MS && active) rafId = requestAnimationFrame(frame);
+    }
+    rafId = requestAnimationFrame(frame);
+  }
+/*EXPLODE-END*/
+
+    /* ---------- efeito completo ---------- */
+  function startEffect(startAt) {
+    if (active) return false;
+    if (now() - lastStartAt < COOLDOWN_MS && lastStartAt) return false;
+    active = true;
+    lastStartAt = now();
+    clearTimers();
+    var reduced = reducedMotion();
+    ensureAudio();
+    primeSprites(); /* gera os sprites de fumaça durante a contagem */
+
+    var ov = document.createElement("div");
+    ov.id = "mxNuke";
+    ov.setAttribute("aria-hidden", "true");
+    ov.innerHTML =
+      '<div class="mxNukeShade"></div>' +
+      '<div class="mxNukeBeam mxNukeBeamL"></div><div class="mxNukeBeam mxNukeBeamR"></div>' +
+      '<canvas></canvas>' +
+      '<div class="mxNukeGroundShadow"></div>' +
+      '<div class="mxNukeBomb">' + BOMB_SVG + '</div>' +
+      '<div class="mxNukeAlert">☢ ALERTA ☢</div>' +
+      '<div class="mxNukeCount"></div>' +
+      '<div class="mxNukeBars"><i></i><i></i><i></i><i></i><i></i></div>' +
+      '<div class="mxNukeSide mxNukeSideL"></div><div class="mxNukeSide mxNukeSideR"></div>' +
+      '<div class="mxNukeVignette"></div><div class="mxNukeSiren"></div><div class="mxNukeFlash"></div>';
+    document.body.appendChild(ov);
+    var bomb = ov.querySelector(".mxNukeBomb");
+    var count = ov.querySelector(".mxNukeCount");
+    var alertEl = ov.querySelector(".mxNukeAlert");
+    var bars = ov.querySelector(".mxNukeBars");
+    var flash = ov.querySelector(".mxNukeFlash");
+    var gshadow = ov.querySelector(".mxNukeGroundShadow");
+    var view = setupCanvas(ov.querySelector("canvas"));
+
+    var delay = Math.max(0, Math.min(1200, (startAt || now()) - now()));
+    later(function () {
+      ov.classList.add("on", "counting");
+      var fallMs = COUNT_STEP_MS * 5;
+      startQuake(reduced, fallMs); /* tensão leve na queda -> chacoalho no BOOM */
+      /* queda animada em JS: aceleração, balanço, aproximação e sombra no chão */
+      if (view) {
+        var drawFall = makeFallScene(view, reduced);
+        var fallT0 = performance.now(), fallLast = fallT0;
+        var fallFrame = function (t) {
+          if (!active) return;
+          var p = clamp((t - fallT0) / fallMs, 0, 1);
+          var dt = Math.min(0.05, (t - fallLast) / 1000); fallLast = t;
+          var ease = reduced ? p : Math.pow(p, 2.15);
+          var bombW = Math.min(view.W * 0.4, 196);
+          var bombH = bombW * 470 / 320;
+          var y = lerp(-bombH * 0.92, view.H * 0.50, ease);
+          var sway = Math.sin(t / 340) * 14 * (1 - p * 0.6);
+          var rot = lerp(-13, 2, ease) + Math.sin(t / 260) * 3.2 * (1 - p);
+          var scale = lerp(0.8, 1.12, ease);
+          bomb.style.transform = "translate(calc(-50% + " + sway.toFixed(1) + "px), " + y.toFixed(1) +
+            "px) rotate(" + rot.toFixed(2) + "deg) scale(" + scale.toFixed(3) + ")";
+          if (gshadow) {
+            gshadow.style.opacity = String(0.18 + ease * 0.72);
+            gshadow.style.transform = "translateX(-50%) scale(" + (0.3 + ease * 1.05).toFixed(3) + ")";
+          }
+          drawFall(p, view.W / 2 + sway, y + bombH * 0.16, dt);
+          if (p < 1 && active) rafId = requestAnimationFrame(fallFrame);
+        };
+        rafId = requestAnimationFrame(fallFrame);
+      } else {
+        bomb.style.transition = "transform " + fallMs + "ms cubic-bezier(.55,.06,.85,.4)";
+        bomb.style.transform = "translate(-50%,50vh) rotate(2deg)";
+      }
+      if (audioCtx) {
+        var t0 = audioCtx.currentTime + 0.03;
+        siren(t0, fallMs / 1000);
+        fallWhistle(t0 + 1.15, fallMs / 1000 - 1.15);
+        for (var n = 0; n < 5; n++) {
+          beep(t0 + n * COUNT_STEP_MS / 1000, n === 4 ? 1760 : 1175, n === 4 ? 0.46 : 0.18, n === 4 ? 0.30 : 0.24);
+        }
+      }
+      for (var step = 0; step < 5; step++) {
+        (function (s) {
+          later(function () {
+            count.textContent = String(5 - s);
+            count.classList.remove("pop");
+            void count.offsetWidth;
+            count.classList.add("pop");
+            if (bars && bars.children) {
+              for (var b = 0; b < bars.children.length; b++) {
+                if (b <= s) bars.children[b].classList.add("on");
+              }
+            }
+            /* o impulso de cada número já está integrado no terremoto
+               (quakeAmp); vibração curta crescendo com a contagem */
+            if (navigator.vibrate && s >= 1) {
+              try { navigator.vibrate([0, 18, 26, 38, 60][s]); } catch (e) {}
+            }
+          }, s * COUNT_STEP_MS);
+        })(step);
+      }
+      later(function () {
+        /* BOOM */
+        ov.classList.remove("counting");
+        count.textContent = "";
+        alertEl.style.display = "none";
+        if (bars) bars.style.display = "none";
+        bomb.style.display = "none";
+        if (gshadow) gshadow.style.display = "none";
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+        flash.style.transition = "none";
+        flash.style.opacity = reduced ? "0.32" : "1";
+        requestAnimationFrame(function () {
+          flash.style.transition = "opacity .75s ease-out";
+          flash.style.opacity = "0";
+        });
+        document.body.classList.remove("mxNukeTick");
+        quakeBoomVibrate(); /* terremoto já vem da queda e explode aqui */
+        boomSound();
+        if (view) runExplosion(view, reduced);
+      }, COUNT_STEP_MS * 5);
+      later(cleanup, COUNT_STEP_MS * 5 + BOOM_MS);
+    }, delay);
+
+    function cleanup() {
+      clearTimers();
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = 0;
+      teardownCanvas();
+      stopAudio();
+      stopQuake(); /* restaura transform do body mesmo se interrompido */
+      document.body.classList.remove("mxNukeTick");
+      if (ov.parentNode) ov.parentNode.removeChild(ov);
+      active = false;
+    }
+    return true;
+  }
+
+  /* ---------- disparo ---------- */
+  function trigger() {
+    if (active) return false;
+    if (now() - lastStartAt < COOLDOWN_MS && lastStartAt) return false;
+    if (lobbyOpen()) {
+      try { if (typeof toast === "function") toast("Nada acontece... 👀"); } catch (e) {}
+      return false;
+    }
+    /* chat privado da Nyx: teste solo, efeito só local — nada é enviado,
+       nada entra no histórico/contexto dela e nenhuma API é chamada */
+    if (inNyxChat()) return startEffect(now() + 60);
+    var c = curConn();
+    if (!inRoomChat() || !c || !c.open) {
+      try { if (typeof toast === "function") toast("Nada acontece... 👀"); } catch (e) {}
+      return false;
+    }
+    var id = "nuke-" + now() + "-" + Math.random().toString(36).slice(2);
+    var startAt = now() + SYNC_LEAD_MS;
+    seenIds.add(id);
+    try { c.send({ type: "nuke", id: id, startAt: startAt, sentAt: now() }); }
+    catch (e) { return false; }
+    return startEffect(startAt);
+  }
+  function receive(msg) {
+    if (!msg || msg.type !== "nuke" || !msg.id) return false;
+    if (seenIds.has(msg.id)) return false;
+    seenIds.add(msg.id);
+    if (seenIds.size > 60) seenIds = new Set(Array.from(seenIds).slice(-30));
+    var startAt = typeof msg.startAt === "number" ? msg.startAt : now();
+    if (startAt < now() - 1500 || startAt > now() + 1500) startAt = now() + 120;
+    return startEffect(startAt);
+  }
+
+  try {
+    var prevHandleData = handleData;
+    handleData = function (msg) {
+      if (msg && msg.type === "nuke") { receive(msg); return; }
+      return prevHandleData.apply(this, arguments);
+    };
+  } catch (e) {}
+
+  /* ---------- gatilho secreto: segurar avatar/nome por 5s ---------- */
+  function initTrigger() {
+    var group = document.querySelector(".peerGroup");
+    if (!group || group.__mxNukeBound) return;
+    group.__mxNukeBound = true;
+    var avatar = document.getElementById("peerAvatar");
+    var press = null;
+    /* O clique que o navegador gera ao soltar depois do long-press NÃO pode
+       abrir o perfil. O suppressor antigo expirava em 450ms e, se o
+       pointerleave/cancel viesse antes de soltar o dedo, o clique real
+       chegava depois e abria o "Ver perfil" atrás do efeito. Agora o
+       listener é permanente e fica armado até consumir um clique. */
+    var suppressClickUntil = 0;
+    document.addEventListener("click", function (ce) {
+      if (now() < suppressClickUntil) {
+        suppressClickUntil = 0;
+        ce.preventDefault(); ce.stopPropagation(); ce.stopImmediatePropagation();
+      }
+    }, true);
+    function armSuppress() { suppressClickUntil = now() + 30000; }
+
+    function ringEl() {
+      var r = document.getElementById("mxNukeRing");
+      if (!r) {
+        r = document.createElement("div");
+        r.id = "mxNukeRing";
+        document.body.appendChild(r);
+      }
+      return r;
+    }
+    function paintRing(p) {
+      var r = ringEl();
+      var rect = (avatar || group).getBoundingClientRect();
+      var size = Math.max(rect.width, rect.height) + 14;
+      r.style.width = size + "px";
+      r.style.height = size + "px";
+      r.style.left = (rect.left + rect.width / 2) + "px";
+      r.style.top = (rect.top + rect.height / 2) + "px";
+      var deg = Math.round(p * 360);
+      r.style.background = "conic-gradient(#facc15 " + deg + "deg, rgba(250,204,21,.16) " + deg + "deg)";
+      r.style.opacity = p > 0.02 ? "1" : "0";
+      if (avatar) avatar.style.transform = "scale(" + (1 + 0.14 * p) + ")";
+    }
+    function clearRing() {
+      var r = document.getElementById("mxNukeRing");
+      if (r && r.parentNode) r.parentNode.removeChild(r);
+      if (avatar) avatar.style.transform = "";
+    }
+    function cancelPress() {
+      if (!press) return;
+      if (press.fired || now() - press.start >= SUPPRESS_CLICK_MS) armSuppress();
+      clearInterval(press.iv);
+      press = null;
+      clearRing();
+    }
+    group.addEventListener("pointerdown", function (e) {
+      if (e.isPrimary === false || (e.button !== undefined && e.button !== 0)) return;
+      cancelPress();
+      ensureAudio(); /* gesto do usuário: destrava o som de quem dispara (inclusive teste na Nyx) */
+      primeSprites(); /* aproveita os 5s segurando pra gerar os sprites */
+      var start = now();
+      press = { x: e.clientX, y: e.clientY, start: start, fired: false, iv: 0 };
+      paintRing(0);
+      press.iv = setInterval(function () {
+        if (!press) return;
+        var p = Math.min(1, (now() - press.start) / LONG_MS);
+        paintRing(p);
+        if (p >= 1 && !press.fired) {
+          press.fired = true;
+          armSuppress(); /* o clique ao soltar, quando vier, morre aqui */
+          clearInterval(press.iv);
+          clearRing();
+          if (navigator.vibrate) { try { navigator.vibrate(35); } catch (e2) {} }
+          trigger();
+        }
+      }, 50);
+    });
+    group.addEventListener("pointermove", function (e) {
+      if (!press) return;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 14) cancelPress();
+    });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) {
+      group.addEventListener(ev, function () { cancelPress(); });
+    });
+    group.addEventListener("contextmenu", function (e) {
+      if (press) e.preventDefault();
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initTrigger);
+  else initTrigger();
+
+  window.__mxNuke = {
+    trigger: trigger,
+    receive: receive,
+    startEffect: startEffect,
+    LONG_MS: LONG_MS,
+    COOLDOWN_MS: COOLDOWN_MS,
+    state: function () { return { active: active, lastStartAt: lastStartAt, seen: seenIds.size }; }
+  };
+})();
+</script>
 </body>
 </html>
