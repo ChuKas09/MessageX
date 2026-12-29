@@ -3241,7 +3241,7 @@ async function askGemini(promptText, originId, targetId) {
         ? " Responda com o que você sabe. Somente se a pergunta depender de informação atual, ou de algo que você realmente não sabe, responda exatamente PESQUISAR. Nunca use PESQUISAR em cumprimentos ou conversa comum."
         : " Você NÃO tem acesso à internet neste momento. Se perguntarem algo atual, diga isso claramente.";
     const body = {
-      systemInstruction: { parts: [{ text: "Você é a N.Y.X., uma assistente descontraída dentro de um chat entre amigos. Seu gênero é feminino: fale de si sempre no feminino. Se a mensagem vier marcada com [MENCAO], alguém só citou seu nome: responda apenas se estiverem pedindo sua ajuda ou opinião; se estiverem só falando sobre você, ou se houver dúvida, responda exatamente SILENCIO. Responda em português de forma curta, natural e útil. O chat tem duas pessoas, identificadas pelas etiquetas internas P1 (quem criou a sala) e P2 (quem entrou). Nunca atribua a uma o que a outra disse. Responda a quem fez a pergunta, chamando pelo nome, e não escreva as etiquetas P1 e P2 na resposta." + regra + " Nunca diga que vai pesquisar, que está pesquisando ou que volta depois: responda tudo nesta mensagem. Hoje é " + hoje + "." }] },
+      systemInstruction: { parts: [{ text: "Você é a N.Y.X., uma assistente descontraída dentro de um chat entre amigos. Seu gênero é feminino: fale de si sempre no feminino. Se a mensagem vier marcada com [MENCAO], alguém só citou seu nome: responda apenas se estiverem pedindo sua ajuda ou opinião; se estiverem só falando sobre você, ou se houver dúvida, responda exatamente SILENCIO. Exemplos de só falar sobre você (SILENCIO): 'a Nyx fez mó besteira naquela vez', 'a Nyx é engraçada', 'falaram da Nyx ontem'. Exemplos de pedido de ajuda (responda): 'a Nyx deve saber', 'pergunta pra Nyx', 'será que a Nyx sabe?'. Se a mensagem vier marcada com [CONVITE], alguém acha que você sabe ou pode ajudar: responda à pergunta ou ao assunto recente da conversa, sem comentar que foi citada indiretamente; só responda SILENCIO se não houver pergunta nem assunto. Responda em português de forma natural e útil." + (typeof nyxPersonalityInstruction === 'function' ? nyxPersonalityInstruction() : '') + " O chat tem duas pessoas, identificadas pelas etiquetas internas P1 (quem criou a sala) e P2 (quem entrou). Nunca atribua a uma o que a outra disse. Responda a quem fez a pergunta, chamando pelo nome, e não escreva as etiquetas P1 e P2 na resposta." + regra + " Nunca diga que vai pesquisar, que está pesquisando ou que volta depois: responda tudo nesta mensagem. Hoje é " + hoje + "." }] },
       contents: [{ role: "user", parts: parts0 }]
     };
     if (search) body.tools = [{ google_search: {} }];
@@ -3346,7 +3346,7 @@ async function handleAiTrigger(promptText, originId, requestedBy, replyCtx) {
     if (/^\W*SIL[EÊ]NCIO\W*$/i.test(String(answer).trim())) return;
     const aiId = newId();
     seenIds.add(aiId);
-    const cleanPrompt = promptText.replace("[MENCAO] ", "").replace(/^Contexto da mensagem respondida:.*?\nPergunta:\s*/s, "");
+    const cleanPrompt = promptText.replace(/^Contexto da mensagem respondida:.*?\nPergunta:\s*/s, "").replace(/^[\s\S]*\nPedido original:\s*/, "").replace(/^\[(MENCAO|CONVITE|COMANDO)\]\s*/, "");
     const rep = originId ? { id: originId, name: requestedBy, text: cleanPrompt.slice(0, 80) } : (replyCtx || null);
     appendAiMessage(aiId, cleanPrompt, answer, false, rep);
     send({ type: "ai-reply", id: aiId, prompt: cleanPrompt, text: answer, reply: rep });
@@ -3387,13 +3387,17 @@ $("form").onsubmit = e => {
   $("msgInput").value = "";
   clearReply();
   if (spoilerMode) { spoilerMode = false; updateSpoilerUI(); }
-  const aiPrompt = extractAiPrompt(cleanText);
-  if (aiPrompt) {
-    dispatchAiRequest(aiPrompt, id, myName, rep);
-  } else if (isReplyingToAi(rep)) {
-    dispatchAiRequest(cleanText, id, myName, rep);
-  } else if (nameCallOn() && isCallingNyx(cleanText)) {
-    dispatchAiRequest((isTalkingToNyx(cleanText) ? "" : "[MENCAO] ") + cleanText, id, myName, rep);
+  if (typeof nyxHandleOutgoing === "function") {
+    nyxHandleOutgoing(cleanText, id, rep);
+  } else {
+    const aiPrompt = extractAiPrompt(cleanText);
+    if (aiPrompt) {
+      dispatchAiRequest(aiPrompt, id, myName, rep);
+    } else if (isReplyingToAi(rep)) {
+      dispatchAiRequest(cleanText, id, myName, rep);
+    } else if (nameCallOn() && isCallingNyx(cleanText)) {
+      dispatchAiRequest((isTalkingToNyx(cleanText) ? "" : "[MENCAO] ") + cleanText, id, myName, rep);
+    }
   }
 };
 
@@ -5977,6 +5981,708 @@ carregarSala((loadSession() || {}).code).catch(() => {});
   startGuest = code => { guest(code); recuperar().catch(() => {}); };
   recuperar().catch(() => {});
 })();
+</script>
+<script>
+/* =====================================================================
+   PACOTE NYX+ — memória por sala, comandos pelo nome, sugestão privada,
+   iniciativa controlada, personalidade e inteligência de menção.
+   Script adicional: não substitui o sistema @ia existente, só se apoia
+   nele (dispatchAiRequest / handleAiTrigger / askGemini continuam iguais,
+   com repasse, pesquisa, anexos e filtro SILÊNCIO).
+   ===================================================================== */
+
+/* ---------- utilidades ---------- */
+function nyxNorm(text) {
+  return String(text || "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\bn\.?\s?y\.?\s?x\.?\b/g, "nyx")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function nyxStoreGet(k, fallback) {
+  try { const v = localStorage.getItem(k); return v == null ? fallback : v; } catch (e) { return fallback; }
+}
+function nyxStoreSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function nyxHoje() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+/* ---------- classificador de menção + parser de comandos (puros, testáveis) ---------- */
+const NYX_VERBOS = {
+  resume: "resume", resumir: "resume", resuma: "resume",
+  traduz: "traduz", traduzir: "traduz", traduza: "traduz",
+  decide: "decide", decidir: "decide", decida: "decide", escolhe: "decide", escolher: "decide",
+  ideias: "ideias", ideia: "ideias",
+  explica: "explica", explicar: "explica", explique: "explica",
+  ajuda: "ajuda", comandos: "ajuda", comando: "ajuda",
+  lembra: "lembra", lembrar: "lembra", lembre: "lembra",
+  esquece: "esquece", esquecer: "esquece", esqueca: "esquece"
+};
+function nyxTemNome(t) { return /\bnyx\b/.test(t) || /^@(ia|gemini|nyx)\b/.test(t); }
+
+/* Extrai o argumento do texto original (preserva acentos/caixa p/ lembra, traduz etc.) */
+function nyxArgOriginal(original, cmd) {
+  const s = String(original || "");
+  const verbos = {
+    resume: "resume|resumir|resuma", traduz: "traduz|traduzir|traduza",
+    decide: "decide|decidir|decida|escolhe|escolher", ideias: "ideias|ideia",
+    explica: "explica|explicar|explique", ajuda: "ajuda|comandos|comando",
+    lembra: "lembra|lembrar|lembre", esquece: "esquece|esquecer|esque[cç]a"
+  }[cmd];
+  if (!verbos) return "";
+  const m = s.match(new RegExp("\\b(?:" + verbos + ")\\b[\\s:,-]*(?:que\\s+|de\\s+|pra\\s+gente\\s+|para\\s+a\\s+gente\\s+)?([\\s\\S]*)$", "i"));
+  let arg = m ? m[1].trim() : "";
+  arg = arg.replace(/[, ]*(n\.?\s?y\.?\s?x\.?|por favor|pfv)[.!?]*$/i, "").trim();
+  arg = arg.replace(/^(a[ií]|isso aqui|isso|pra gente|para a gente|pra n[oó]s)[.!?]*$/i, "").trim();
+  return arg;
+}
+
+/* Devolve {cmd, arg} ou null. Só reconhece comando quando ela é a destinatária:
+   @ia resume | Nyx resume | ei Nyx, traduz isso | resume aí, Nyx | pede pra Nyx resumir */
+function nyxParseCommand(text) {
+  const t = nyxNorm(text);
+  if (!nyxTemNome(t)) return null;
+  if (/\b(nao|nunca)\s+(chama|chame|pergunta|pergunte|pede|peca)\b[^.]*\bnyx\b/.test(t)) return null;
+  if (/\bsem\s+(a\s+)?nyx\b/.test(t)) return null;
+
+  let resto = null; // texto depois do vocativo/@, já normalizado
+  let m;
+  if ((m = t.match(/^@(ia|gemini|nyx)\s+([\s\S]+)$/))) resto = m[2];
+  else if ((m = t.match(/^(oi+|ei|ola|opa|hey|ou|bom dia|boa tarde|boa noite)?[, ]*nyx\b[, :!]*([\s\S]*)$/))) resto = m[2];
+  else if ((m = t.match(/\b(pergunta|perguntar|pede|pedir|fala|falar|manda|mandar)\s+(pra|para|pro|a)\s+(a\s+)?nyx\s+([\s\S]+)$/))) resto = m[4];
+  else if ((m = t.match(/^([\s\S]+?)[, ]+nyx[.!?]*$/)) && NYX_VERBOS[m[1].trim().split(" ")[0]]) resto = m[1].trim();
+  else if ((m = t.match(/,\s*nyx[, ]+([\s\S]+)$/))) resto = m[1]; // "isso aqui, Nyx, traduz" (vírgula exigida: "a Nyx resume bem" não é comando)
+  if (resto == null) return null;
+  resto = resto.replace(/^[.!?,;: ]+/, "").trim();
+  if (!resto) return null;
+
+  if (/^(fica\s+)?quieta\b/.test(resto) || /^silencio\b/.test(resto) || /^nao\s+fala\b/.test(resto)) {
+    return { cmd: "quieta", arg: resto };
+  }
+  const primeiro = resto.split(/[\s,;:]+/)[0];
+  const cmd = NYX_VERBOS[primeiro];
+  if (!cmd) return null;
+  const arg = nyxArgOriginal(text, cmd);
+  const argNorm = nyxNorm(arg);
+  if (cmd === "lembra" && !/\blembr(a|ar|e)\s+(que|disso|disto|:)/.test(t) && !arg) return null;
+  if (cmd === "lembra" && /^(quando|daquela|daquele|da|do|de)\b/.test(argNorm)) return null; // "Nyx lembra daquela vez?" é pergunta
+  if (cmd === "ajuda" && argNorm && !/^(comandos|o que voce sabe|o que vc sabe|com o que|a gente|nos|ai)$/.test(argNorm)) return null; // "@ia ajuda com isso" é pedido normal
+  return { cmd, arg };
+}
+
+/* 'command' | 'direct' | 'invite' | 'about' | 'ambiguous' | null */
+function nyxMentionKind(text) {
+  const t = nyxNorm(text);
+  if (!nyxTemNome(t)) return null;
+
+  /* --- ela NÃO deve entrar: negação explícita --- */
+  if (/\b(nao|nunca|nem)\s+(chama|chame|pergunta|pergunte|pede|peca|fala|fale)\b[^.]*\bnyx\b/.test(t)) return "about";
+  if (/\bsem\s+(a\s+)?nyx\b/.test(t)) return "about";
+  if (/^(deixa|deixe)\s+(a\s+)?nyx\s+(quieta|em paz|pra la)\b/.test(t)) return "about";
+  if (/^nyx[, ]+nao\s+(fala|responde|resume|traduz|explica|decide)\b/.test(t)) return "about";
+
+  /* --- comando endereçado a ela --- */
+  if (nyxParseCommand(text)) return "command";
+
+  /* --- falando SOBRE ela (passado, opinião, fofoca): calada, sem chamar a API --- */
+  if (/\b(falaram|falei|falando|conversando|comentaram)\s+(da|de|sobre a|sobre)\s+nyx\b/.test(t)) return "about";
+  if (/\b(a|o)\s+nyx\s+(fez|era|foi|resumiu|errou|acertou|falou|disse|ajudou|respondeu|esqueceu|lembrou|traduziu|decidiu|explicou|inventou|mandou|disse|tava|estava|ficou|sumiu|voltou)\b/.test(t)) return "about";
+  if (/\bnyx\s+(fez|era|foi|resumiu|errou|falou|disse|ajudou|respondeu)\b[^?]*\b(ontem|naquela vez|daquela vez|antes|semana passada)\b/.test(t)) return "about";
+  if (/\b(a|o)\s+nyx\s+(e|eh)\s+(muito\s+|mo\s+|bem\s+)?(engracada|engracado|boa|bom|ruim|doida|doido|inteligente|burra|burro|legal|chata|chato|fofa|maluca|esperta|util|inutil|estranha|perfeita|horrivel)\b/.test(t)) return "about";
+  if (/\b(acho|adoro|amo|odeio|gosto|curto)\s+(a\s+)?nyx\b/.test(t)) return "about";
+  if (/\b(a|o)\s+nyx\s+(sabe|resume|traduz|explica|decide|ajuda)\s+(muito|bem|mal|sempre|nunca|tudo|rapido|demais)\b/.test(t) && !/\b(pra gente|para a gente|pra nos|disso|isso)\b/.test(t)) return "about";
+  if (/\b(vi|conversei|falei)\s+(com\s+)?(a\s+)?nyx\b/.test(t) && !/\?/.test(t)) return "about";
+
+  /* --- convite indireto: ela deve responder ao assunto --- */
+  if (/\b(pergunta|perguntar|perguntem|pede|pedir|chama|chamar|fala|falar)\s+(pra|para|pro|a|com a|com)\s+(a\s+)?nyx\b/.test(t)) return "invite";
+  if (/\b(a|o)\s+nyx\s+(deve|pode|vai|consegue|talvez|certamente|provavelmente)\s+(saber|saiba|ajudar|ajude|responder|responda|explicar|explique|dizer|diga|traduzir|resumir|decidir|resolver)\b/.test(t)) return "invite";
+  if (/\b(sera que|talvez|quem sabe)\s+(a\s+)?nyx\s+(sabe|saiba|pode|possa|consegue|consiga|ajuda|responde)\b/.test(t)) return "invite";
+  if (/\b(a|o)\s+nyx\s+sabe\s+(disso|isso|responder|explicar|traduzir|como|onde|quando|quem|qual|o que)\b/.test(t)) return "invite";
+  if (/\b(a|o)\s+nyx\s+(ajuda|resolve|explica|resume|traduz)\s+(a gente|nos|isso|disso|ai)\b/.test(t)) return "invite";
+  if (/\bnyx\s+(deve|pode)\s+saber\b/.test(t)) return "invite";
+
+  /* --- direto: vocativo, @, pergunta pra ela --- */
+  if (/^@(ia|gemini|nyx)\b/.test(t)) return "direct";
+  if (/^(oi+|ei|ola|opa|hey|ou|bom dia|boa tarde|boa noite)[, ]+nyx\b/.test(t)) return "direct";
+  if (/^nyx\b/.test(t)) return "direct";
+  if (/[, ]nyx\s*[?!.]*$/.test(t) && /\?/.test(t)) return "direct";
+  if (/\bnyx[, ]+(o que|oq|qual|como|quando|quem|onde|por ?que|pq|voce|vc|ce|tu|me|ajuda|explica|sabe|consegue|acha|lembra)\b/.test(t)) return "direct";
+  if (typeof isCallingNyx === "function" && isCallingNyx(text)) return "ambiguous";
+
+  return "ambiguous";
+}
+
+/* ---------- memória por sala ---------- */
+function nyxChatKey(chat) {
+  if (chat === "ai" || (typeof currentChatKey !== "undefined" && currentChatKey === "ai" && !chat)) return "ai";
+  const sala = (typeof roomCode !== "undefined" && roomCode) ? String(roomCode).toLowerCase() : "sem-sala";
+  return "sala:" + sala;
+}
+function nyxMemoryEnabled() { return nyxStoreGet("nyx-memoria-ativa", "1") !== "0"; }
+function nyxMemoryLoad(chat) {
+  try {
+    const raw = localStorage.getItem("nyx-memoria-v1:" + nyxChatKey(chat));
+    const rec = raw ? JSON.parse(raw) : null;
+    if (rec && typeof rec.text === "string") return { text: rec.text, updatedAt: rec.updatedAt || 0, pendentes: rec.pendentes || 0 };
+  } catch (e) {}
+  return { text: "", updatedAt: 0, pendentes: 0 };
+}
+function nyxMemorySave(rec, chat, sync) {
+  rec.text = String(rec.text || "").slice(0, 3000);
+  try { localStorage.setItem("nyx-memoria-v1:" + nyxChatKey(chat), JSON.stringify(rec)); } catch (e) {}
+  if (sync) nyxMemorySync(rec, chat);
+}
+let nyxMemoryLastSent = 0;
+function nyxMemorySync(rec, chat) {
+  /* sincroniza só na sala, só com conexão aberta; timestamp decide quem ganha */
+  if (chat === "ai") return;
+  if (typeof conn === "undefined" || !conn || !conn.open) return;
+  if (typeof roomCode === "undefined" || !roomCode) return;
+  try {
+    conn.send({ type: "ai-memory", room: roomCode, text: rec.text, updatedAt: rec.updatedAt, by: (typeof myName !== "undefined" ? myName : "") });
+    nyxMemoryLastSent = rec.updatedAt;
+  } catch (e) {}
+}
+function nyxReceiveMemory(msg) {
+  if (!msg || typeof msg.text !== "string" || !msg.updatedAt) return;
+  if (msg.room && typeof roomCode !== "undefined" && roomCode && String(msg.room).toLowerCase() !== String(roomCode).toLowerCase()) return;
+  const local = nyxMemoryLoad("room");
+  if (msg.updatedAt > local.updatedAt) {
+    nyxMemorySave({ text: msg.text.slice(0, 3000), updatedAt: msg.updatedAt, pendentes: local.pendentes }, "room", false);
+    nyxMemoryLastSent = msg.updatedAt;
+  }
+}
+function nyxMemoryBlock(chat) {
+  if (!nyxMemoryEnabled()) return "";
+  const rec = nyxMemoryLoad(chat);
+  if (!rec.text.trim()) return "";
+  return "Memória de longo prazo desta conversa (fatos e combinados guardados; use com naturalidade, não recite a lista):\n" + rec.text.trim() + "\n\n";
+}
+function nyxRecentLines(chat, n) {
+  if (typeof aiLog === "undefined") return "";
+  return aiLog.filter(m => m.chat === (chat || "room")).slice(-(n || 40))
+    .map(m => m.who === "IA" ? "[N.Y.X.] " + m.text : "[" + m.who + " " + m.name + "] " + m.text).join("\n");
+}
+
+/* chamada direta ao Gemini (sem busca) p/ memória, sugestões e iniciativa */
+async function nyxGeminiRaw(prompt, system) {
+  const key = (typeof getAiKey === "function") ? getAiKey() : "";
+  if (!key) throw new Error("sem chave");
+  const rawModel = ((typeof getAiModel === "function" ? getAiModel() : "") || "gemini-3.5-flash-lite").replace(/^models\//, "");
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(rawModel) +
+    ":generateContent?key=" + encodeURIComponent(key);
+  const body = {
+    systemInstruction: { parts: [{ text: system || "Você é a N.Y.X., assistente descontraída num chat entre amigos. Fale de si no feminino. Responda em português." }] },
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0.7 }
+  };
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data && data.error && data.error.message) || ("Erro HTTP " + res.status));
+  return ((data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [])
+    .map(p => p.text || "").join("").trim();
+}
+
+let nyxMemoryBusy = false, nyxMemoryLastTry = 0;
+async function nyxMemoryAutoUpdate(chat) {
+  /* econômico: a cada 25 mensagens novas; na sala só o host com chave dispara
+     (evita os dois aparelhos gastarem API e brigarem pela memória) */
+  if (nyxMemoryBusy || !nyxMemoryEnabled()) return;
+  if (typeof getAiKey !== "function" || !getAiKey()) return;
+  if (chat !== "ai" && !(typeof isHost !== "undefined" && isHost)) return;
+  if (Date.now() - nyxMemoryLastTry < 10 * 60 * 1000) return;
+  const rec = nyxMemoryLoad(chat);
+  const linhas = nyxRecentLines(chat, 60);
+  if (!linhas || linhas.split("\n").length < 10) return;
+  nyxMemoryBusy = true; nyxMemoryLastTry = Date.now();
+  try {
+    const prompt = "Atualize a memória de longo prazo desta conversa.\n\nMemória atual:\n" + (rec.text.trim() || "(vazia)") +
+      "\n\nConversa recente:\n" + linhas +
+      "\n\nDevolva SÓ a memória atualizada, em tópicos curtos começando com \"- \", no máximo 15 tópicos e 1800 caracteres. " +
+      "Guarde apenas o que dura: nomes, gostos, combinados, planos, datas, piadas internas importantes. " +
+      "Nunca guarde senhas, chaves, códigos de sala ou dados sensíveis. Apague o que ficou velho ou foi desmentido. " +
+      "Se não houver nada novo que valha guardar, responda exatamente SEM_MUDANCA.";
+    const out = await nyxGeminiRaw(prompt, "Você organiza a memória de uma conversa. Seja curta e fiel ao que foi dito; não invente fatos.");
+    const atual = nyxMemoryLoad(chat);
+    atual.pendentes = 0;
+    if (out && !/^\W*SEM_MUDANCA\W*$/.test(out) && out !== atual.text.trim()) {
+      atual.text = out.slice(0, 3000);
+      atual.updatedAt = Date.now();
+      nyxMemorySave(atual, chat, true);
+    } else {
+      nyxMemorySave(atual, chat, false);
+    }
+  } catch (e) { /* falha silenciosa: conversa não pode travar por causa da memória */ }
+  finally { nyxMemoryBusy = false; }
+}
+function nyxMemoryCountMessage(chat) {
+  if (!nyxMemoryEnabled()) return;
+  const rec = nyxMemoryLoad(chat);
+  rec.pendentes = (rec.pendentes || 0) + 1;
+  nyxMemorySave(rec, chat, false);
+  if (rec.pendentes >= 25) nyxMemoryAutoUpdate(chat);
+}
+
+/* ---------- personalidade ---------- */
+function nyxPersonalityInstruction() {
+  const humor = nyxStoreGet("nyx-humor", "leve");
+  const tamanho = nyxStoreGet("nyx-tamanho", "normal");
+  let s = "";
+  if (humor === "provocadora") s += " Seu humor é provocador: ironia e zoação carinhosa são bem-vindas, sem ofender de verdade.";
+  else if (humor === "seria") s += " Seu tom é sério e direto: nada de piada, vá ao ponto.";
+  else s += " Seu humor é leve: descontraída, com uma provocaçãozinha ocasional.";
+  if (tamanho === "curta") s += " Responda bem curto, 1 a 3 frases, salvo se pedirem detalhe.";
+  else if (tamanho === "detalhada") s += " Pode detalhar: explique com calma e use tópicos quando ajudar.";
+  else s += " Tamanho equilibrado: nem telegrama, nem textão.";
+  return s;
+}
+
+/* ---------- postar como Nyx (ajuda/lembra/esquece/quieta/iniciativa) ---------- */
+function nyxPostAsNyx(answer, originalText, originId, rep) {
+  const aiId = (typeof newId === "function") ? newId() : String(Date.now());
+  if (typeof seenIds !== "undefined") seenIds.add(aiId);
+  const clean = String(originalText || "").slice(0, 80);
+  const r = originId ? { id: originId, name: (typeof myName !== "undefined" ? myName : ""), text: clean } : (rep || null);
+  appendAiMessage(aiId, clean, answer, false, r);
+  if (typeof send === "function") send({ type: "ai-reply", id: aiId, prompt: clean, text: answer, reply: r });
+}
+
+const NYX_AJUDA = [
+  "Oi, sou a N.Y.X. ✨ Pode me chamar pelo nome, sem @. O que eu sei fazer:",
+  "• Nyx resume — resumo da conversa e dos combinados",
+  "• Nyx traduz isso — traduz a mensagem respondida ou o texto que você colar",
+  "• Nyx decide: praia ou cinema — eu escolho e justifico",
+  "• Nyx ideias pra presente — ideias sobre qualquer tema",
+  "• Nyx explica isso — explico o assunto de forma simples",
+  "• Nyx lembra que eu odeio acordar cedo — guardo na minha memória da sala",
+  "• Nyx esquece isso do acordar cedo — apago da memória",
+  "• Nyx quieta hoje — não puxo assunto sozinha até amanhã",
+  "• Nyx ajuda — esta lista",
+  "Também entro se falarem \"a Nyx deve saber\" — e fico calada se estiverem só falando de mim. 😉",
+  "No botão ✨ aqui embaixo tem esses comandos e a sugestão de resposta privada."
+].join("\n");
+
+function nyxRunCommand(parsed, originalText, originId, rep) {
+  const cmd = parsed.cmd, arg = parsed.arg || "";
+  const pedido = "\nPedido original: " + originalText;
+  if (cmd === "ajuda") { nyxPostAsNyx(NYX_AJUDA, originalText, originId, rep); return; }
+  if (cmd === "quieta") {
+    nyxStoreSet("nyx-quieta-dia", nyxHoje());
+    nyxPostAsNyx("Tá bom, fico quietinha hoje. 🤫 Amanhã volto ao normal — ou me chama se precisar.", originalText, originId, rep);
+    return;
+  }
+  if (cmd === "lembra") {
+    if (!nyxMemoryEnabled()) { nyxPostAsNyx("Minha memória está desligada nas configurações da IA, então não guardei nada.", originalText, originId, rep); return; }
+    let fato = arg.replace(/^que\s+/i, "").trim();
+    if (/^(disso|disto|isso)$/i.test(fato) && rep && rep.text) fato = rep.text;
+    if (!fato) { nyxPostAsNyx("Lembrar do quê? Fala assim: \"Nyx lembra que ...\"", originalText, originId, rep); return; }
+    const rec = nyxMemoryLoad("room");
+    const linha = "- " + fato + " (dito por " + (typeof myName !== "undefined" ? myName : "alguém") + ")";
+    if (!nyxNorm(rec.text).includes(nyxNorm(fato))) {
+      rec.text = (rec.text.trim() ? rec.text.trim() + "\n" : "") + linha;
+      rec.updatedAt = Date.now();
+      nyxMemorySave(rec, "room", true);
+    }
+    nyxPostAsNyx("Anotado na minha memória: " + fato + " 🧠", originalText, originId, rep);
+    return;
+  }
+  if (cmd === "esquece") {
+    const rec = nyxMemoryLoad("room");
+    const alvo = (/^(isso|disso|aquilo)$/i.test(arg.trim()) && rep && rep.text) ? rep.text : (arg || (rep && rep.text) || "");
+    if (/^(tudo|toda a memoria|a memoria toda)$/.test(nyxNorm(alvo))) {
+      rec.text = ""; rec.updatedAt = Date.now(); nyxMemorySave(rec, "room", true);
+      nyxPostAsNyx("Apaguei toda a minha memória desta sala. Mente limpa. 🧹", originalText, originId, rep);
+      return;
+    }
+    const palavras = nyxNorm(alvo).split(" ").filter(p => p.length > 3 && !["isso", "aquilo", "sobre", "dessa", "desse"].includes(p));
+    const linhas = rec.text.split("\n").filter(l => l.trim());
+    const ficam = linhas.filter(l => !palavras.some(p => nyxNorm(l).includes(p)));
+    if (!palavras.length || ficam.length === linhas.length) {
+      nyxPostAsNyx("Não achei isso na minha memória. Se quiser, fala \"Nyx esquece tudo\" que eu limpo geral.", originalText, originId, rep);
+      return;
+    }
+    rec.text = ficam.join("\n"); rec.updatedAt = Date.now(); nyxMemorySave(rec, "room", true);
+    nyxPostAsNyx("Esquecido. Não sei mais de nada sobre isso. 🤐", originalText, originId, rep);
+    return;
+  }
+  const instrucoes = {
+    resume: "[COMANDO] Resuma a conversa recente em tópicos curtos: assuntos principais, combinados e qualquer coisa pendente. Se a conversa ainda for curta demais, diga isso com humor. Não invente nada que não foi dito.",
+    traduz: "[COMANDO] Traduza " + (arg ? "este texto: \"" + arg + "\"" : "a mensagem respondida ou a última mensagem da conversa") +
+      ". Se não estiver em português, traduza para português; se já estiver em português, traduza para inglês. Entregue a tradução primeiro e, só se houver gíria ou duplo sentido, uma notinha curta depois.",
+    decide: "[COMANDO] Decida pela gente" + (arg ? ": " + arg : " sobre o dilema que aparece na conversa recente") +
+      ". Escolha UMA opção, sem ficar em cima do muro, e justifique em 2 ou 3 frases com humor. Se faltar opção clara, invente o critério e decida mesmo assim.",
+    ideias: "[COMANDO] Dê 5 ideias" + (arg ? " sobre: " + arg : " a partir do assunto da conversa recente") +
+      ". Ideias concretas e variadas, uma linha cada, da mais segura à mais maluca.",
+    explica: "[COMANDO] Explique de forma simples e direta" + (arg ? ": " + arg : " o assunto da mensagem respondida ou da conversa recente") +
+      ". Como se fosse pra um amigo inteligente que nunca ouviu falar disso. Exemplo rápido se ajudar."
+  };
+  dispatchAiRequest((instrucoes[cmd] || originalText) + pedido, originId, (typeof myName !== "undefined" ? myName : ""), rep);
+}
+
+/* ---------- ponto de entrada das mensagens enviadas ---------- */
+function nyxHandleOutgoing(cleanText, id, rep) {
+  if (/^@(ia|gemini|nyx)[.!?]*$/i.test(cleanText.trim())) return null;
+  const aiPrompt = (typeof extractAiPrompt === "function") ? extractAiPrompt(cleanText) : null;
+  const parsed = nyxParseCommand(cleanText);
+  if (parsed && (aiPrompt || (typeof nameCallOn !== "function" || nameCallOn()))) {
+    nyxRunCommand(parsed, cleanText, id, rep);
+    return "command";
+  }
+  if (aiPrompt) { dispatchAiRequest(aiPrompt, id, myName, rep); return "direct"; }
+  if (typeof isReplyingToAi === "function" && isReplyingToAi(rep)) {
+    dispatchAiRequest(cleanText, id, myName, rep);
+    return "direct";
+  }
+  if (typeof nameCallOn === "function" && !nameCallOn()) return null;
+  const kind = nyxMentionKind(cleanText);
+  if (kind === "direct") {
+    dispatchAiRequest(cleanText, id, myName, rep);
+  } else if (kind === "invite") {
+    dispatchAiRequest("[CONVITE] Quem falou acha que você sabe ou pode ajudar com o assunto recente da conversa. " +
+      "Responda à pergunta ou ao assunto em questão, com naturalidade, sem comentar que foi citada indiretamente. " +
+      "Se de verdade não houver pergunta nem assunto pra responder, responda exatamente SILENCIO." +
+      "\nPedido original: " + cleanText, id, myName, rep);
+  } else if (kind === "ambiguous") {
+    dispatchAiRequest("[MENCAO] Só citaram seu nome, sem deixar claro se é com você. Responda APENAS se estiverem pedindo sua ajuda ou opinião " +
+      "(ex.: \"a Nyx deve saber\", \"pergunta pra Nyx\"). Se estiverem falando SOBRE você, no passado ou opinando " +
+      "(ex.: \"a Nyx fez mó besteira naquela vez\", \"a Nyx é engraçada\", \"falaram da Nyx ontem\"), ou na dúvida, responda exatamente SILENCIO." +
+      "\nPedido original: " + cleanText, id, myName, rep);
+  }
+  return kind; // 'about' e null: calada, sem chamar a API nem mostrar "digitando"
+}
+
+/* ---------- sugestão de resposta privada (nunca sai deste aparelho) ---------- */
+async function nyxSuggestReplies(draft) {
+  if (typeof getAiKey !== "function" || !getAiKey()) throw new Error("sem chave");
+  const prompt = nyxMemoryBlock("room") +
+    "Conversa recente:\n" + (nyxRecentLines("room", 30) || "(sem mensagens ainda)") +
+    "\n\nQuem vai responder é " + (typeof myName !== "undefined" ? myName : "a pessoa") + "." +
+    (draft ? "\nRascunho que a pessoa já começou a escrever: \"" + draft + "\" — melhore/complete esse rascunho nas sugestões." : "") +
+    "\n\nGere exatamente 3 sugestões curtas de resposta, prontas pra enviar, em tons diferentes: 1) natural e direta, 2) engraçada/provocadora, 3) carinhosa. " +
+    "Escreva como a pessoa escreveria num chat (informal, português brasileiro), sem parecer robô. " +
+    "Responda SÓ com um array JSON de 3 strings, sem markdown e sem explicação.";
+  const out = await nyxGeminiRaw(prompt, "Você sugere respostas de chat. Seja breve, natural e fiel ao clima da conversa.");
+  let arr = null;
+  try { arr = JSON.parse(out.replace(/^```(?:json)?|```$/g, "").trim()); } catch (e) {}
+  if (!Array.isArray(arr)) {
+    arr = out.split("\n").map(l => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, "").replace(/^"|"$/g, "").trim()).filter(Boolean);
+  }
+  return arr.map(String).filter(Boolean).slice(0, 3);
+}
+
+/* ---------- iniciativa controlada ---------- */
+let nyxLastActivity = Date.now();
+let nyxInitiativeBusy = false;
+function nyxInitiativeEnabled() { return nyxStoreGet("nyx-iniciativa-ativa", "0") === "1"; }
+function nyxInitiativeMinutes() {
+  const v = parseInt(nyxStoreGet("nyx-iniciativa-minutos", "60"), 10);
+  return [30, 60, 180].includes(v) ? v : 60;
+}
+async function nyxMaybeInitiative() {
+  /* Regra anti-duplicidade: só o aparelho de quem CRIOU a sala (host), com chave,
+     dispara a iniciativa. O outro aparelho nunca dispara, mesmo com a opção ligada. */
+  if (nyxInitiativeBusy || !nyxInitiativeEnabled()) return;
+  if (typeof currentChatKey !== "undefined" && currentChatKey === "ai") return;
+  if (!(typeof isHost !== "undefined" && isHost)) return;
+  if (typeof conn === "undefined" || !conn || !conn.open) return;
+  if (typeof getAiKey !== "function" || !getAiKey()) return;
+  if (nyxStoreGet("nyx-quieta-dia", "") === nyxHoje()) return;
+  const hora = new Date().getHours();
+  if (hora < 8) return; // nada entre 0h e 8h
+  const intervalo = nyxInitiativeMinutes() * 60 * 1000;
+  if (Date.now() - nyxLastActivity < intervalo) return;
+  const ultima = parseInt(nyxStoreGet("nyx-ultima-iniciativa", "0"), 10) || 0;
+  if (Date.now() - ultima < intervalo) return;
+  nyxInitiativeBusy = true;
+  nyxStoreSet("nyx-ultima-iniciativa", String(Date.now())); // no máximo 1 por intervalo, mesmo se der SILÊNCIO
+  try {
+    const prompt = nyxMemoryBlock("room") +
+      "Conversa recente:\n" + (nyxRecentLines("room", 30) || "(pouca conversa ainda)") +
+      "\n\nFaz um tempo que ninguém fala nada e você pode puxar assunto UMA vez, se tiver algo que preste: retomar um combinado, " +
+      "perguntar de um plano, uma piada interna, uma pergunta boa pros dois. Mensagem curta e natural, como quem entra na conversa. " +
+      "Se não tiver nada realmente bom, ou o clima não pedir, responda exatamente SILENCIO.";
+    const out = await nyxGeminiRaw(prompt);
+    if (out && !/^\W*SIL[EÊ]NCIO\W*$/i.test(out.trim())) {
+      nyxPostAsNyx(out.trim(), "puxando assunto ✨", null, null);
+      nyxLastActivity = Date.now();
+    }
+  } catch (e) { /* silêncio */ }
+  finally { nyxInitiativeBusy = false; }
+}
+
+/* ---------- configurações extras da IA ---------- */
+function nyxRenderSettingsExtra() {
+  const body = document.getElementById("sBody");
+  if (!body || document.getElementById("nyxSettingsBox")) return;
+  const rec = nyxMemoryLoad(typeof currentChatKey !== "undefined" && currentChatKey === "ai" ? "ai" : "room");
+  const box = document.createElement("div");
+  box.className = "iaBox";
+  box.id = "nyxSettingsBox";
+  box.style.marginTop = "12px";
+  const selStyle = "width:100%;padding:10px;border-radius:8px;border:1px solid #333;background:#0b0b0f;color:#fff;font-size:14px";
+  const chkStyle = "display:flex;align-items:center;gap:8px;font-weight:400;cursor:pointer";
+  box.innerHTML =
+    "<label>Personalidade da N.Y.X.</label>" +
+    "<label for=\"nyxHumorSel\">Humor</label>" +
+    "<select id=\"nyxHumorSel\" style=\"" + selStyle + "\">" +
+    "<option value=\"leve\">Leve e descontraída</option>" +
+    "<option value=\"provocadora\">Provocadora (zoação carinhosa)</option>" +
+    "<option value=\"seria\">Séria e direta</option></select>" +
+    "<label for=\"nyxTamanhoSel\">Tamanho das respostas</label>" +
+    "<select id=\"nyxTamanhoSel\" style=\"" + selStyle + "\">" +
+    "<option value=\"curta\">Curtas</option>" +
+    "<option value=\"normal\">Normais</option>" +
+    "<option value=\"detalhada\">Detalhadas</option></select>" +
+    "<label style=\"margin-top:6px\">Memória desta sala</label>" +
+    "<label style=\"" + chkStyle + "\"><input id=\"nyxMemChk\" type=\"checkbox\" style=\"width:auto\"> " +
+    "N.Y.X. lembra de fatos e combinados desta conversa</label>" +
+    "<textarea id=\"nyxMemText\" rows=\"6\" placeholder=\"Memória vazia por enquanto. Fala \\\"Nyx lembra que ...\\\" na conversa ou escreve aqui.\" " +
+    "style=\"" + selStyle + ";resize:vertical;font-family:inherit\"></textarea>" +
+    "<div class=\"row\"><button type=\"button\" id=\"nyxMemSave\">Salvar memória</button>" +
+    "<button type=\"button\" id=\"nyxMemClear\" style=\"background:#334155\">Apagar memória</button></div>" +
+    "<div class=\"iaHint\">A memória fica neste aparelho e é sincronizada com a outra pessoa da sala " +
+    "(vale sempre a edição mais nova). A cada 25 mensagens, quem criou a sala e tem chave atualiza a memória sozinho. " +
+    "Nunca guarde senha ou chave aqui.</div>" +
+    "<label style=\"margin-top:6px\">N.Y.X. puxando assunto</label>" +
+    "<label style=\"" + chkStyle + "\"><input id=\"nyxIniChk\" type=\"checkbox\" style=\"width:auto\"> " +
+    "Ela pode puxar assunto depois de um tempo de silêncio</label>" +
+    "<label for=\"nyxIniSel\">Tempo de silêncio</label>" +
+    "<select id=\"nyxIniSel\" style=\"" + selStyle + "\">" +
+    "<option value=\"30\">30 minutos</option><option value=\"60\">1 hora</option><option value=\"180\">3 horas</option></select>" +
+    "<div class=\"row\"><button type=\"button\" id=\"nyxQuietBtn\" style=\"background:#334155\">🤫 Quieta hoje</button></div>" +
+    "<div class=\"iaHint\">Desligado por padrão. Só dispara no aparelho de quem criou a sala e tem a chave da IA, " +
+    "com a sala conectada, no máximo 1 vez por intervalo e nunca entre 0h e 8h. Qualquer mensagem nova zera o relógio.</div>";
+  body.appendChild(box);
+  const humorSel = document.getElementById("nyxHumorSel");
+  const tamSel = document.getElementById("nyxTamanhoSel");
+  const memChk = document.getElementById("nyxMemChk");
+  const memText = document.getElementById("nyxMemText");
+  const iniChk = document.getElementById("nyxIniChk");
+  const iniSel = document.getElementById("nyxIniSel");
+  humorSel.value = nyxStoreGet("nyx-humor", "leve");
+  tamSel.value = nyxStoreGet("nyx-tamanho", "normal");
+  memChk.checked = nyxMemoryEnabled();
+  memText.value = rec.text;
+  iniChk.checked = nyxInitiativeEnabled();
+  iniSel.value = String(nyxInitiativeMinutes());
+  humorSel.onchange = () => { nyxStoreSet("nyx-humor", humorSel.value); toast("Humor da N.Y.X. atualizado"); };
+  tamSel.onchange = () => { nyxStoreSet("nyx-tamanho", tamSel.value); toast("Tamanho das respostas atualizado"); };
+  memChk.onchange = () => { nyxStoreSet("nyx-memoria-ativa", memChk.checked ? "1" : "0"); toast(memChk.checked ? "Memória da N.Y.X. ligada" : "Memória da N.Y.X. desligada"); };
+  iniChk.onchange = () => { nyxStoreSet("nyx-iniciativa-ativa", iniChk.checked ? "1" : "0"); nyxLastActivity = Date.now(); toast(iniChk.checked ? "N.Y.X. pode puxar assunto (só no aparelho de quem criou a sala)" : "N.Y.X. não puxa mais assunto sozinha"); };
+  iniSel.onchange = () => nyxStoreSet("nyx-iniciativa-minutos", iniSel.value);
+  document.getElementById("nyxMemSave").onclick = () => {
+    const chat = (typeof currentChatKey !== "undefined" && currentChatKey === "ai") ? "ai" : "room";
+    const atual = nyxMemoryLoad(chat);
+    atual.text = memText.value.slice(0, 3000);
+    atual.updatedAt = Date.now();
+    nyxMemorySave(atual, chat, true);
+    toast("Memória salva");
+  };
+  document.getElementById("nyxMemClear").onclick = () => {
+    const chat = (typeof currentChatKey !== "undefined" && currentChatKey === "ai") ? "ai" : "room";
+    const atual = nyxMemoryLoad(chat);
+    atual.text = ""; atual.updatedAt = Date.now();
+    nyxMemorySave(atual, chat, true);
+    memText.value = "";
+    toast("Memória apagada");
+  };
+  document.getElementById("nyxQuietBtn").onclick = () => {
+    nyxStoreSet("nyx-quieta-dia", nyxHoje());
+    toast("N.Y.X. quietinha hoje 🤫");
+  };
+}
+
+/* ---------- botão ✨ + menu rápido no composer ---------- */
+function nyxSendAsUser(text) {
+  const inp = document.getElementById("msgInput");
+  const form = document.getElementById("form");
+  if (!inp || !form) return;
+  inp.value = text;
+  if (typeof syncComposerState === "function") syncComposerState();
+  if (typeof currentChatKey !== "undefined" && currentChatKey === "ai") { inp.focus(); return; }
+  if (form.requestSubmit) form.requestSubmit();
+  else form.dispatchEvent(new Event("submit", { cancelable: true }));
+}
+function nyxFillInput(text) {
+  const inp = document.getElementById("msgInput");
+  if (!inp) return;
+  inp.value = text;
+  if (typeof syncComposerState === "function") syncComposerState();
+  inp.focus();
+}
+function nyxInitComposer() {
+  const form = document.getElementById("form");
+  const inp = document.getElementById("msgInput");
+  if (!form || !inp || document.getElementById("nyxBtn")) return;
+  const style = document.createElement("style");
+  style.textContent =
+    "#nyxBtn{flex-shrink:0;width:40px;height:40px;border-radius:50%;border:none;background:rgba(124,58,237,.85);color:#fff;font-size:18px;box-shadow:0 6px 18px rgba(0,0,0,.35);cursor:pointer}" +
+    "#nyxMenu{position:fixed;right:10px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:60;width:min(320px,calc(100vw - 20px));max-height:62vh;overflow:auto;background:rgba(21,21,28,.97);border:1px solid #3b3b4d;border-radius:16px;padding:10px;box-shadow:0 18px 44px rgba(0,0,0,.55);display:none;color:#eee}" +
+    "#nyxMenu.open{display:block}" +
+    "#nyxMenu h4{margin:2px 4px 8px;font-size:13px;color:#c4b5fd}" +
+    "#nyxMenu button{display:block;width:100%;text-align:left;background:#1e1e2a;color:#eee;border:1px solid #33334a;border-radius:10px;padding:10px 12px;margin:0 0 6px;font-size:14px;cursor:pointer}" +
+    "#nyxMenu button:active{background:#2c2c40}" +
+    "#nyxMenu .nyxSug{background:#262040;border-color:#4c3a8a;white-space:normal;line-height:1.35}" +
+    "#nyxMenu .nyxHint{font-size:12px;color:#94a3b8;padding:2px 4px 6px;line-height:1.4}";
+  document.head.appendChild(style);
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "nyxBtn";
+  btn.title = "N.Y.X. — comandos e sugestão de resposta";
+  btn.textContent = "✨";
+  const sendBtn = form.querySelector(".sendBtn");
+  if (sendBtn) form.insertBefore(btn, sendBtn); else form.appendChild(btn);
+
+  const menu = document.createElement("div");
+  menu.id = "nyxMenu";
+  menu.innerHTML = "<h4>✨ N.Y.X.</h4><div id=\"nyxSugArea\"></div>" +
+    "<button type=\"button\" data-nyx=\"sugerir\">💡 Sugerir resposta (só pra mim)</button>" +
+    "<button type=\"button\" data-nyx=\"resume\">📝 Nyx resume</button>" +
+    "<button type=\"button\" data-nyx=\"traduz\">🌐 Nyx traduz isso</button>" +
+    "<button type=\"button\" data-nyx=\"decide\">⚖️ Nyx decide…</button>" +
+    "<button type=\"button\" data-nyx=\"ideias\">💭 Nyx ideias…</button>" +
+    "<button type=\"button\" data-nyx=\"explica\">❓ Nyx explica isso</button>" +
+    "<button type=\"button\" data-nyx=\"lembra\">🧠 Nyx lembra que…</button>" +
+    "<button type=\"button\" data-nyx=\"quieta\">🤫 Nyx quieta hoje</button>" +
+    "<button type=\"button\" data-nyx=\"ajuda\">⌨️ Todos os comandos</button>" +
+    "<div class=\"nyxHint\">Também dá pra escrever direto: \"Nyx resume\", \"a Nyx deve saber\"…</div>";
+  document.body.appendChild(menu);
+
+  const close = () => menu.classList.remove("open");
+  btn.addEventListener("click", e => { e.stopPropagation(); menu.classList.toggle("open"); });
+  document.addEventListener("click", e => { if (!menu.contains(e.target) && e.target !== btn) close(); });
+
+  menu.addEventListener("click", async e => {
+    const b = e.target.closest("button[data-nyx]");
+    if (!b) return;
+    const acao = b.dataset.nyx;
+    const draft = inp.value.trim();
+    if (acao === "sugerir") {
+      const area = document.getElementById("nyxSugArea");
+      if (typeof currentChatKey !== "undefined" && currentChatKey === "ai") { toast("Sugestão de resposta é só na conversa com a outra pessoa"); return; }
+      if (typeof getAiKey !== "function" || !getAiKey()) { toast("Pra sugestão privada precisa da sua chave da IA neste aparelho (Perfil → ⚙️ → Configurar @ia)"); return; }
+      area.innerHTML = "<div class=\"nyxHint\">Pensando em 3 respostas… ✨</div>";
+      b.disabled = true;
+      try {
+        const sugestoes = await nyxSuggestReplies(draft);
+        area.innerHTML = sugestoes.length
+          ? "<div class=\"nyxHint\">Toca numa pra colocar no campo (não envia sozinho):</div>" +
+            sugestoes.map((s, i) => "<button type=\"button\" class=\"nyxSug\" data-sug=\"" + i + "\"></button>").join("")
+          : "<div class=\"nyxHint\">Não consegui pensar em nada agora. Tenta de novo.</div>";
+        area.querySelectorAll("[data-sug]").forEach((el, i) => {
+          el.textContent = sugestoes[i];
+          el.onclick = () => { nyxFillInput(sugestoes[i]); close(); };
+        });
+      } catch (err) {
+        area.innerHTML = "<div class=\"nyxHint\">Deu erro ao gerar sugestões. Confere a chave/modelo da IA.</div>";
+      } finally { b.disabled = false; }
+      return;
+    }
+    close();
+    if (acao === "resume") nyxSendAsUser("Nyx resume");
+    else if (acao === "ajuda") nyxSendAsUser("Nyx ajuda");
+    else if (acao === "quieta") nyxSendAsUser("Nyx quieta hoje");
+    else if (acao === "traduz") {
+      if (draft) nyxSendAsUser("Nyx traduz: " + draft);
+      else if (typeof replyingTo !== "undefined" && replyingTo) nyxSendAsUser("Nyx traduz isso");
+      else nyxFillInput("Nyx traduz: ");
+    } else if (acao === "explica") {
+      if (draft) nyxSendAsUser("Nyx explica: " + draft);
+      else if (typeof replyingTo !== "undefined" && replyingTo) nyxSendAsUser("Nyx explica isso");
+      else nyxFillInput("Nyx explica: ");
+    } else if (acao === "decide") {
+      if (draft) nyxSendAsUser("Nyx decide: " + draft);
+      else nyxFillInput("Nyx decide: ");
+    } else if (acao === "ideias") {
+      if (draft) nyxSendAsUser("Nyx ideias " + draft);
+      else nyxFillInput("Nyx ideias pra ");
+    } else if (acao === "lembra") {
+      nyxFillInput("Nyx lembra que ");
+    }
+  });
+}
+
+/* ---------- ganchos no sistema existente (sem reescrever o resto) ---------- */
+function nyxInit() {
+  if (typeof document === "undefined") return;
+  try { nyxInitComposer(); } catch (e) {}
+  try {
+    if (typeof buildAiContext === "function") {
+      const _buildAiContext = buildAiContext;
+      buildAiContext = function (promptText, originId) {
+        let chat = "room";
+        try {
+          const from = (typeof aiLog !== "undefined") ? aiLog.find(m => m.id === originId) : null;
+          chat = from ? from.chat : ((typeof currentChatKey !== "undefined" && currentChatKey === "ai") ? "ai" : "room");
+        } catch (e) {}
+        return nyxMemoryBlock(chat) + _buildAiContext.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+  try {
+    if (typeof openAiSettings === "function") {
+      const _openAiSettings = openAiSettings;
+      openAiSettings = function () { _openAiSettings.apply(this, arguments); try { nyxRenderSettingsExtra(); } catch (e) {} };
+    }
+  } catch (e) {}
+  try {
+    if (typeof handleData === "function") {
+      const _handleData = handleData;
+      handleData = function (msg) {
+        if (msg && msg.type === "ai-memory") { nyxReceiveMemory(msg); return; }
+        return _handleData.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+  try {
+    const restaurandoAgora = () => { try { return typeof restaurando !== "undefined" && restaurando; } catch (e) { return false; } };
+    if (typeof addText === "function") {
+      const _addTextNyx = addText;
+      addText = function (id, name, color, text, mine) {
+        const r = _addTextNyx.apply(this, arguments);
+        if (!restaurandoAgora()) {
+          nyxLastActivity = Date.now();
+          nyxMemoryCountMessage((typeof renderingAi !== "undefined" && renderingAi) ? "ai" : "room");
+        }
+        return r;
+      };
+    }
+    ["appendAiMessage", "addMedia", "addMusic", "addDrive", "addPhotoStack", "addReel"].forEach(nome => {
+      try {
+        if (typeof window[nome] === "function") {
+          const orig = window[nome];
+          window[nome] = function () {
+            const r = orig.apply(this, arguments);
+            if (!restaurandoAgora()) nyxLastActivity = Date.now();
+            return r;
+          };
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
+  /* relógio da iniciativa + sincronização periódica da memória */
+  setInterval(() => {
+    try { nyxMaybeInitiative(); } catch (e) {}
+    try {
+      const rec = nyxMemoryLoad("room");
+      if (rec.updatedAt && rec.updatedAt !== nyxMemoryLastSent) nyxMemorySync(rec, "room");
+    } catch (e) {}
+  }, 60 * 1000);
+}
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", nyxInit);
+  else nyxInit();
+}
+if (typeof globalThis !== "undefined") {
+  globalThis.NyxPack = { nyxMentionKind, nyxParseCommand, nyxNorm, NYX_AJUDA };
+}
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { nyxMentionKind, nyxParseCommand, nyxNorm, NYX_AJUDA };
+}
+
 </script>
 </body>
 </html>
