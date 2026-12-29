@@ -3487,7 +3487,9 @@ function fitToVisibleArea() {
   const h = vv ? vv.height : window.innerHeight;
   document.body.style.height = h + "px";
   window.scrollTo(0, 0);
-  scrollToEnd();
+  /* só cola no fim se já estava no fim (ou envio por Enter forçando):
+     quem rolou pra cima pra ler não é puxado pra baixo pelo teclado/resize */
+  if (typeof window.__mxStickBottom !== "function" || window.__mxStickBottom()) scrollToEnd();
 }
 if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", fitToVisibleArea);
@@ -7191,6 +7193,218 @@ if (typeof module !== "undefined" && module.exports) {
       return _prevHandleDataSync(msg);
     };
   } catch (e) {}
+})();
+</script>
+<!-- ===== W2G portrait (fora da Stream): palco mais alto, vídeo 16:9 centralizado ===== -->
+<style>
+  @media (max-width: 700px) and (orientation: portrait) {
+    /* palco desce até perto da metade da tela; teto em --svh (visualViewport)
+       pra o teclado aberto não esmagar chat/composer */
+    body.w2g-open:not(.stream) .w2gStage {
+      width: 100%;
+      height: min(84vw, calc(var(--svh, 100dvh) * 0.47));
+      aspect-ratio: auto;
+      max-height: none;
+      margin: 0;
+      background: #000;
+    }
+    /* vídeo sempre 16:9, largura total quando cabe, centralizado no palco:
+       sem distorcer, sem cortar laterais (controles do YouTube intactos),
+       faixas pretas do palco fundem com o vídeo */
+    body.w2g-open:not(.stream) .w2gStage #w2gPlayer,
+    body.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
+    body.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      right: auto;
+      bottom: auto;
+      width: min(100%, calc(var(--svh, 100dvh) * 0.47 * 16 / 9));
+      height: auto;
+      aspect-ratio: 16 / 9;
+      transform: translate(-50%, -50%);
+      border: 0;
+      background: #000;
+    }
+    body.w2g-open:not(.stream) .w2gStage #w2gWebVideo { object-fit: contain; }
+  }
+</style>
+<!-- ===== Chat: Enter fecha o teclado e desce + botão "descer tudo" ===== -->
+<style>
+  #mxScrollDown {
+    position: fixed; z-index: 9; width: 44px; height: 44px; padding: 0;
+    border-radius: 50%; border: 1px solid rgba(255,255,255,.14);
+    background: rgba(42,55,66,.92); color: #fff; font-size: 20px; line-height: 1;
+    display: grid; place-items: center; cursor: pointer;
+    box-shadow: 0 6px 18px rgba(0,0,0,.45); backdrop-filter: blur(8px);
+    opacity: 0; transform: translateY(8px) scale(.92); pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+  }
+  #mxScrollDown.show { opacity: 1; transform: none; pointer-events: auto; }
+  #mxScrollDown .mxBadge {
+    position: absolute; top: -5px; right: -5px; min-width: 20px; height: 20px;
+    padding: 0 5px; border-radius: 999px; background: #3797f0; color: #fff;
+    font-size: 11px; font-weight: 700; display: none; place-items: center;
+    box-shadow: 0 3px 10px rgba(0,0,0,.4);
+  }
+  #mxScrollDown .mxBadge.on { display: grid; }
+</style>
+<script>
+/* Enter (físico ou virtual) envia, fecha o teclado e desce até a última
+   mensagem; botão flutuante de descer quando ele rola pra cima no chat. */
+(function () {
+  if (window.__mxChatScrollFix) return;
+  window.__mxChatScrollFix = true;
+  var form = document.getElementById("form");
+  var input = document.getElementById("msgInput");
+  var msgs = (typeof messagesEl !== "undefined" && messagesEl) || document.getElementById("messages");
+  if (!form || !input || !msgs) return;
+  try { input.setAttribute("enterkeyhint", "send"); } catch (e) {}
+
+  var LIMIAR_BOTAO = 240; /* ~2-3 mensagens acima do fim: setinha aparece */
+  var LIMIAR_FIM = 80;    /* perto disso já conta como "no fim": some e zera contador */
+  var LIMIAR_COLA = 160;  /* mesmo critério do isNearBottom() existente */
+  var naoLidas = 0;
+  var coladoNoFim = true;
+  var forcarAte = 0;
+  var timersForca = [];
+
+  function distanciaDoFim() {
+    return msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight;
+  }
+  window.__mxStickBottom = function () {
+    return coladoNoFim || Date.now() < forcarAte;
+  };
+
+  /* ---------- botão descer tudo ---------- */
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "mxScrollDown";
+  btn.setAttribute("aria-label", "Descer até a última mensagem");
+  btn.title = "Descer até a última mensagem";
+  var seta = document.createElement("span");
+  seta.textContent = "↓";
+  seta.setAttribute("aria-hidden", "true");
+  var badge = document.createElement("span");
+  badge.className = "mxBadge";
+  btn.appendChild(seta);
+  btn.appendChild(badge);
+  document.body.appendChild(btn);
+
+  function posicionar() {
+    var r = msgs.getBoundingClientRect();
+    if (!r || !r.width) return;
+    btn.style.left = Math.max(8, r.right - 58) + "px";
+    btn.style.top = Math.max(8, r.bottom - 58) + "px";
+  }
+  function atualizar() {
+    var d = distanciaDoFim();
+    if (d < LIMIAR_FIM) naoLidas = 0;
+    badge.textContent = naoLidas > 99 ? "99+" : String(naoLidas);
+    badge.classList.toggle("on", naoLidas > 0);
+    btn.classList.toggle("show", d > LIMIAR_BOTAO || naoLidas > 0);
+    posicionar();
+  }
+  btn.addEventListener("click", function () {
+    naoLidas = 0;
+    coladoNoFim = true;
+    if (msgs.scrollTo) msgs.scrollTo({ top: msgs.scrollHeight, behavior: "smooth" });
+    else msgs.scrollTop = msgs.scrollHeight;
+    atualizar();
+    setTimeout(atualizar, 450);
+  });
+
+  msgs.addEventListener("scroll", function () {
+    var d = distanciaDoFim();
+    coladoNoFim = d < LIMIAR_COLA;
+    /* rolou pra cima na mão durante a descida forçada do Enter: não briga */
+    if (Date.now() < forcarAte && d > LIMIAR_COLA) cancelarForca();
+    atualizar();
+  }, { passive: true });
+  ["touchstart", "wheel"].forEach(function (ev) {
+    msgs.addEventListener(ev, function () {
+      if (Date.now() < forcarAte) cancelarForca();
+    }, { passive: true });
+  });
+  window.addEventListener("resize", atualizar);
+  window.addEventListener("orientationchange", function () { setTimeout(atualizar, 120); });
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", atualizar);
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(atualizar).observe(msgs); } catch (e) {}
+  }
+  if (window.MutationObserver) {
+    /* entrar/sair da Stream e abrir/fechar W2G muda o retângulo do chat */
+    try {
+      new MutationObserver(atualizar).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    } catch (e) {}
+    /* contador: mensagem nova dos outros enquanto ele está lá em cima.
+       O append() existente já não puxa a tela nesse caso; aqui só conta. */
+    try {
+      new MutationObserver(function (muts) {
+        var mudou = false;
+        muts.forEach(function (m) {
+          (m.addedNodes || []).forEach(function (n) {
+            if (!n.classList || !n.classList.contains("msg")) return;
+            if (n.classList.contains("f-sticker")) return;
+            if (typeof restaurando !== "undefined" && restaurando) return;
+            var chatAtual = (typeof currentChatKey !== "undefined" && currentChatKey === "ai") ? "ai" : "room";
+            if (n.dataset && n.dataset.chat && n.dataset.chat !== chatAtual) return;
+            mudou = true;
+            if (n.classList.contains("me")) { naoLidas = 0; coladoNoFim = true; }
+            else if (!coladoNoFim && distanciaDoFim() >= LIMIAR_COLA) naoLidas++;
+            else naoLidas = 0;
+          });
+        });
+        if (mudou) atualizar();
+      }).observe(msgs, { childList: true });
+    } catch (e) {}
+  }
+
+  /* ---------- Enter envia, fecha o teclado e desce ---------- */
+  var enterEm = 0;
+  input.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    if (e.shiftKey) { e.preventDefault(); return; } /* Shift+Enter não envia */
+    enterEm = Date.now();
+  });
+  function cancelarForca() {
+    forcarAte = 0;
+    timersForca.forEach(clearTimeout);
+    timersForca = [];
+  }
+  function descerForcado() {
+    cancelarForca();
+    coladoNoFim = true;
+    forcarAte = Date.now() + 1200;
+    var desce = function () { msgs.scrollTop = msgs.scrollHeight; atualizar(); };
+    desce();
+    if (window.requestAnimationFrame) requestAnimationFrame(desce);
+    /* o teclado fechando muda a altura visível: confirma a descida depois
+       do resize, sem puxar de novo se ele rolar pra cima nesse meio-tempo */
+    [80, 250, 450, 700].forEach(function (ms) { timersForca.push(setTimeout(desce, ms)); });
+  }
+  var submitAnterior = form.onsubmit;
+  form.onsubmit = function (e) {
+    var antes = input.value || "";
+    var viaEnter = enterEm > 0 && (Date.now() - enterEm) < 1000;
+    enterEm = 0;
+    var r = submitAnterior ? submitAnterior.call(this, e) : undefined;
+    /* só fecha o teclado se o Enter realmente enviou (campo esvaziou):
+       Enter vazio, botão de enviar e envios programáticos (menu ✨ da Nyx)
+       mantêm o comportamento atual */
+    if (viaEnter && antes.trim() && !(input.value || "").trim()) {
+      try { input.blur(); } catch (err) {}
+      descerForcado();
+    }
+    return r;
+  };
+
+  atualizar();
+  window.__mxChatScroll = {
+    distanciaDoFim: distanciaDoFim,
+    atualizar: atualizar,
+    naoLidas: function () { return naoLidas; }
+  };
 })();
 </script>
 </body>
