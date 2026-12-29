@@ -6684,5 +6684,514 @@ if (typeof module !== "undefined" && module.exports) {
 }
 
 </script>
+<!-- ===== W2G: correções de layout (fundo, rotação, Stream, portrait compacto) ===== -->
+<style>
+  :root { --stream-chat-w: clamp(260px, 34vw, 340px); --w2g-pane-h: calc(56.25vw + 44px); }
+
+  /* fundo: sempre cobre a viewport atual, sem depender de altura velha em px */
+  #bgLayer { width: 100dvw; height: 100dvh; transform: translateZ(0); }
+  #bgImg { width: 100%; height: 100%; }
+
+  /* ===== W2G aberto: cabeçalho e barra enxutos (mais tela pro player) ===== */
+  body.w2g-open header.dm { min-height: 0; padding: calc(4px + env(safe-area-inset-top, 0px)) 8px 4px; gap: 6px; }
+  body.w2g-open header.dm .peerGroup { padding: 2px 10px 2px 3px; gap: 6px; }
+  body.w2g-open header.dm .peerAv { width: 30px; height: 30px; }
+  body.w2g-open header.dm #peerName { font-size: 13px; }
+  body.w2g-open header.dm #peerSub { font-size: 11px; }
+  body.w2g-open header.dm .icon, body.w2g-open header.dm .back { width: 32px; height: 32px; flex-shrink: 0; }
+  body.w2g-open header.dm .icon svg { width: 19px; height: 19px; }
+
+  #w2gPane { position: relative; }
+  body.stream #w2gPane { position: fixed; }
+  .w2gBar { padding: 4px 6px; gap: 5px; flex-wrap: nowrap; }
+  .w2gTabs { padding: 2px; }
+  .w2gTabs button { padding: 4px 9px !important; font-size: 11.5px !important; white-space: nowrap; }
+  .w2gField { padding: 2px 2px 2px 9px; min-width: 0; }
+  .w2gField input { font-size: 13px !important; padding: 5px 0 !important; min-width: 0; }
+  .w2gField #w2gLoad { padding: 5px 10px !important; font-size: 12px !important; }
+  .w2gIcon { width: 32px; height: 32px; font-size: 17px !important; }
+  #w2gBarToggle { width: 32px; height: 32px; border-radius: 50%; background: #2a3742 !important; color: #fff !important; font-size: 15px !important; padding: 0 !important; flex-shrink: 0; }
+  #w2gBarShow {
+    display: none; position: absolute; top: 6px; right: 6px; z-index: 9;
+    align-items: center; gap: 4px; padding: 6px 11px !important; border-radius: 999px !important;
+    background: rgba(21,21,28,.82) !important; color: #fff !important; font-size: 12px !important;
+    backdrop-filter: blur(8px); box-shadow: 0 4px 14px rgba(0,0,0,.4);
+  }
+  body.w2g-open.w2g-bar-hidden .w2gBar { display: none; }
+  body.w2g-open.w2g-bar-hidden #w2gBarShow { display: flex; }
+
+  /* palco fora da Stream: 16:9 de verdade, largura total, sem faixa preta sobrando */
+  body.w2g-open:not(.stream) .w2gStage {
+    width: min(100%, calc(58dvh * 16 / 9));
+    height: auto; max-height: none; aspect-ratio: 16 / 9; margin: 0 auto; flex-shrink: 0;
+  }
+  .w2gStage > * { min-width: 0; display: block; }
+  body.w2g-yt .w2gStage #w2gPlayer { display: block; }
+  body.w2g-web .w2gStage #w2gPlayer { display: none; }
+
+  /* ===== STREAM: uma largura só manda no player e no chat (sem faixa no meio) ===== */
+  body.stream #w2gPane {
+    top: 0; left: 0; right: var(--stream-chat-w); width: auto;
+    height: var(--svh, 100dvh); padding-left: env(safe-area-inset-left, 0px);
+  }
+  body.stream #streamChat {
+    top: 0; right: 0; width: var(--stream-chat-w); height: var(--svh, 100dvh);
+    /* fundo da conversa continua visível atrás do chat, sem camada opaca por cima */
+    background: linear-gradient(rgba(8,8,12,.32), rgba(8,8,12,.14));
+  }
+  body.stream #w2gPane .w2gStage { flex: 1 1 auto; min-height: 0; min-width: 0; width: 100%; }
+  body.stream #w2gPane .w2gStage > * { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; border: 0; }
+
+  @media (orientation: landscape) {
+    body.stream #w2gPane { right: var(--stream-chat-w); }
+    body.stream #streamChat { width: var(--stream-chat-w); }
+  }
+  @media (max-width: 700px) and (orientation: portrait) {
+    body.stream #w2gPane { left: 0; right: 0; width: 100dvw; height: auto; }
+    body.stream #w2gPane .w2gStage { aspect-ratio: 16 / 9; flex: none; height: auto; width: 100%; }
+    body.stream #streamChat {
+      top: var(--w2g-pane-h); left: 0; right: 0; width: auto;
+      height: calc(var(--svh, 100dvh) - var(--w2g-pane-h)); border-left: 0;
+    }
+    body.stream #w2gPane .w2gBar { flex-wrap: nowrap; }
+  }
+</style>
+<script>
+/* ===== W2G: layout/fundo/rotação/áudio ===== */
+(function () {
+  if (window.__w2gLayoutFix) return;
+  window.__w2gLayoutFix = true;
+  var pane = document.getElementById("w2gPane");
+  var bar = pane ? pane.querySelector(".w2gBar") : null;
+  if (!pane || !bar) return;
+
+  /* botão pra esconder/mostrar a barra do W2G e maximizar o player */
+  var toggle = document.createElement("button");
+  toggle.type = "button"; toggle.id = "w2gBarToggle"; toggle.textContent = "⌃";
+  toggle.title = "Esconder controles do W2G"; toggle.setAttribute("aria-label", "Esconder controles do W2G");
+  toggle.onclick = function () { document.body.classList.add("w2g-bar-hidden"); schedule(); };
+  bar.appendChild(toggle);
+  var show = document.createElement("button");
+  show.type = "button"; show.id = "w2gBarShow"; show.textContent = "⌄ Controles";
+  show.setAttribute("aria-label", "Mostrar controles do W2G");
+  show.onclick = function () { document.body.classList.remove("w2g-bar-hidden"); schedule(); };
+  pane.appendChild(show);
+
+  var timers = [];
+  function refresh() {
+    var vv = window.visualViewport;
+    var h = vv ? vv.height : window.innerHeight;
+    document.documentElement.style.setProperty("--svh", h + "px");
+    document.body.style.height = h + "px";
+    if (document.body.classList.contains("w2g-open")) {
+      var ph = pane.getBoundingClientRect().height;
+      if (ph > 0) document.documentElement.style.setProperty("--w2g-pane-h", ph + "px");
+    }
+    /* força o navegador a redesenhar a camada do fundo (some/ofusca ao girar e ao tocar áudio) */
+    var bg = document.getElementById("bgLayer");
+    if (bg) { bg.style.transform = "translateZ(0)"; void bg.offsetHeight; }
+  }
+  function schedule() {
+    timers.forEach(clearTimeout); timers = [];
+    [0, 60, 250, 600].forEach(function (ms) { timers.push(setTimeout(refresh, ms)); });
+  }
+  window.__w2gRefreshLayout = schedule;
+
+  window.addEventListener("resize", schedule);
+  window.addEventListener("orientationchange", function () {
+    document.body.style.height = ""; /* descarta a altura da orientação anterior */
+    schedule();
+  });
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", schedule);
+  if (window.ResizeObserver) {
+    new ResizeObserver(function () {
+      if (!document.body.classList.contains("w2g-open")) return;
+      var ph = pane.getBoundingClientRect().height;
+      if (ph > 0) document.documentElement.style.setProperty("--w2g-pane-h", ph + "px");
+    }).observe(pane);
+  }
+  schedule();
+
+  /* fechar de verdade (botão, menu, outra pessoa) fica registrado;
+     qualquer fechamento que não passe por aqui durante um áudio é desfeito */
+  var lastExplicitClose = 0;
+  try {
+    var _closeW2g = closeW2g;
+    closeW2g = function (remote) { lastExplicitClose = Date.now(); return _closeW2g(remote); };
+  } catch (e) {}
+
+  /* áudio da conversa durante o W2G: pausa só o vídeo daqui, sem fechar o
+     player, sem derrubar o fundo e sem mandar pausa pra outra pessoa */
+  document.addEventListener("play", function (e) {
+    var a = e.target;
+    if (!a || a.tagName !== "AUDIO" || !a.closest || !a.closest(".voice")) return;
+    if (!document.body.classList.contains("w2g-open")) return;
+    var playAt = Date.now();
+    try {
+      if (typeof w2gReady !== "undefined" && w2gReady && typeof w2gPlayer !== "undefined" && w2gPlayer && w2gPlayer.pauseVideo) {
+        w2gRemote = true;
+        w2gPlayer.pauseVideo();
+        setTimeout(function () { try { w2gRemote = false; } catch (err) {} }, 600);
+      }
+    } catch (err) {}
+    try {
+      var vid = document.getElementById("w2gWebVideo");
+      if (vid && !vid.paused) {
+        if (typeof w2gRemote !== "undefined") w2gRemote = true;
+        vid.pause();
+        setTimeout(function () { try { w2gRemote = false; } catch (err) {} }, 600);
+      }
+    } catch (err) {}
+    schedule();
+    setTimeout(function () {
+      if (lastExplicitClose < playAt && !document.body.classList.contains("w2g-open")) {
+        document.body.classList.add("w2g-open");
+      }
+      schedule();
+    }, 350);
+  }, true);
+  ["pause", "ended"].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      var a = e.target;
+      if (a && a.tagName === "AUDIO" && a.closest && a.closest(".voice")) schedule();
+    }, true);
+  });
+})();
+</script>
+<script>
+/* ===== W2G: ressincronizar sozinho depois de ouvir um áudio de voz =====
+   Ao tocar um áudio com o W2G aberto, o patch de layout pausa só o vídeo
+   deste aparelho (sem mandar pausa pra outra pessoa). Quando o áudio
+   acaba — ou a pessoa pausa o áudio no meio — este módulo pede o estado
+   atual pro outro aparelho (w2g-sync-request / w2g-sync-state), pula pro
+   tempo dela (compensando metade do tempo de ida e volta) e retoma no
+   mesmo estado, sem ecoar w2g-play/w2g-pause: ninguém reassiste nada.
+   Sem resposta (versão antiga, desconectado), retoma de onde pausou,
+   também sem puxar a outra pessoa pra trás. */
+(function () {
+  if (window.__w2gAudioSync) return;
+  window.__w2gAudioSync = true;
+
+  var session = null;      /* escuta de áudio em andamento */
+  var pending = null;      /* pedido de sync aguardando resposta */
+  var debounceTimer = null;
+  var suppressToken = 0;
+
+  function bodyHas(cls) {
+    return !!(document.body && document.body.classList && document.body.classList.contains(cls));
+  }
+  function modeNow() {
+    if (bodyHas("w2g-web")) return "web";
+    if (bodyHas("w2g-yt")) return "yt";
+    try { return (typeof w2gMode !== "undefined" && w2gMode === "web") ? "web" : "yt"; } catch (e) { return "yt"; }
+  }
+  function webVid() { return document.getElementById("w2gWebVideo"); }
+
+  /* estado atual do player daqui; com virtual=true, quem está ouvindo um
+     áudio responde como se o vídeo tivesse continuado (tempo estimado),
+     pra os dois não ficarem pausados esperando um ao outro */
+  function currentState(virtual) {
+    var st = { open: bodyHas("w2g-open"), mode: modeNow(), videoId: "", url: "", direct: false, time: 0, playing: false, supported: false };
+    if (st.mode === "web") {
+      var vid = webVid();
+      try { st.url = (typeof w2gWebUrl !== "undefined" && w2gWebUrl) || ""; } catch (e) {}
+      try { st.direct = !!(typeof w2gWebDirect !== "undefined" && w2gWebDirect); } catch (e) {}
+      if (vid) {
+        st.time = vid.currentTime || 0;
+        st.playing = !vid.paused && !vid.ended;
+      }
+      st.supported = !!(st.open && st.direct && vid && st.url);
+    } else {
+      try {
+        if (typeof w2gReady !== "undefined" && w2gReady && typeof w2gPlayer !== "undefined" && w2gPlayer) {
+          st.time = (w2gPlayer.getCurrentTime && w2gPlayer.getCurrentTime()) || 0;
+          var ps = w2gPlayer.getPlayerState ? w2gPlayer.getPlayerState() : -1;
+          st.playing = (ps === 1 || ps === 3); /* PLAYING ou BUFFERING */
+          st.videoId = (typeof w2gCurrentId !== "undefined" && w2gCurrentId) || "";
+          if (!st.videoId && w2gPlayer.getVideoData) {
+            var vd = w2gPlayer.getVideoData();
+            st.videoId = (vd && vd.video_id) || "";
+          }
+          st.supported = !!(st.open && st.videoId);
+        }
+      } catch (e) {}
+    }
+    if (virtual && session && st.open && (session.wasPlaying || session.peerStarted) && !session.peerPaused && !session.userResumed) {
+      st.playing = true;
+      st.time = session.pausedTime + Math.max(0, Date.now() - session.startedAt) / 1000;
+    }
+    return st;
+  }
+
+  /* segura o w2gRemote ligado por um tempo pra retomada/seek daqui não
+     ecoar como w2g-play/w2g-pause pro outro lado (os timers antigos de
+     400-600ms poderiam desligar cedo demais; o intervalo reafirma) */
+  function suppressRemote(ms) {
+    var tok = ++suppressToken;
+    try { w2gRemote = true; } catch (e) {}
+    var iv = setInterval(function () {
+      if (tok === suppressToken) { try { w2gRemote = true; } catch (e) {} }
+    }, 100);
+    setTimeout(function () {
+      clearInterval(iv);
+      if (tok === suppressToken) { try { w2gRemote = false; } catch (e) {} }
+    }, ms || 1000);
+  }
+
+  function clearSession() {
+    if (session && session.poll) clearInterval(session.poll);
+    session = null;
+    if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+    if (pending) { clearTimeout(pending.timer); pending = null; }
+  }
+
+  function anyVoicePlaying() {
+    try {
+      var audios = document.querySelectorAll(".voice audio");
+      for (var i = 0; i < audios.length; i++) {
+        if (audios[i] && !audios[i].paused && !audios[i].ended) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function isVoiceAudio(el) {
+    return !!(el && el.tagName === "AUDIO" && el.closest && el.closest(".voice"));
+  }
+
+  /* a pessoa apertou play no vídeo por conta própria: não brigar com ela */
+  function checkManualResume() {
+    if (!session || session.userResumed) return;
+    if (Date.now() - session.startedAt < 800) return; /* pausa do áudio ainda assentando */
+    var st = currentState(false);
+    if (st.open && st.playing) {
+      session.userResumed = true;
+      if (pending) { clearTimeout(pending.timer); pending = null; }
+      if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+    }
+  }
+
+  function onAudioPlay(a) {
+    if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+    if (pending) { clearTimeout(pending.timer); pending = null; } /* outro áudio: sync espera ele acabar */
+    if (session) { session.audio = a; session.audioPlaying = true; return; }
+    if (!bodyHas("w2g-open")) return;
+    var st = currentState(false);
+    if (!st.supported) return; /* iframe/Drive não sincroniza: comportamento de antes */
+    session = {
+      audio: a, audioPlaying: true,
+      wasPlaying: st.playing, peerStarted: false, peerPaused: false,
+      remoteChanged: false, userResumed: false, closed: false,
+      mode: st.mode, videoId: st.videoId, url: st.url,
+      pausedTime: st.time, startedAt: Date.now(), poll: null
+    };
+    session.poll = setInterval(checkManualResume, 300);
+  }
+
+  function onAudioStop() {
+    if (!session) return;
+    session.audioPlaying = false;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    /* debounce: pausar e dar play de novo, ou emendar outro áudio,
+       não dispara sync no meio */
+    debounceTimer = setTimeout(function () {
+      debounceTimer = null;
+      if (!session) return;
+      if (anyVoicePlaying()) { onAudioStop(); return; }
+      finishListening();
+    }, 700);
+  }
+
+  function finishListening() {
+    if (!session) return;
+    if (session.closed || !bodyHas("w2g-open")) { clearSession(); return; }
+    checkManualResume();
+    if (session.userResumed) { clearSession(); return; }
+    if (!session.wasPlaying && !session.peerStarted) { clearSession(); return; }
+    requestSync();
+  }
+
+  function requestSync() {
+    if (typeof conn === "undefined" || !conn || !conn.open || typeof send !== "function") {
+      fallbackResume();
+      return;
+    }
+    var id = "sync-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    pending = {
+      id: id, requestedAt: Date.now(),
+      timer: setTimeout(function () {
+        if (pending && pending.id === id) { pending = null; fallbackResume(); }
+      }, 2500)
+    };
+    var ok = false;
+    try { ok = send({ type: "w2g-sync-request", id: id, sentAt: Date.now() }); } catch (e) {}
+    if (ok === false && pending && pending.id === id) {
+      clearTimeout(pending.timer); pending = null;
+      fallbackResume();
+    }
+  }
+
+  /* sem resposta: retoma de onde pausou, sem mandar w2g-play (não puxa a
+     outra pessoa pra trás). Se ela tinha pausado/trocado de vídeo durante
+     o áudio, fica pausado em vez de retomar sozinho pro lugar errado. */
+  function fallbackResume() {
+    if (!session) return;
+    var s = session;
+    if (s.closed || !bodyHas("w2g-open") || s.userResumed) { clearSession(); return; }
+    if (s.peerPaused || s.remoteChanged) {
+      if (typeof toast === "function") toast("Não consegui sincronizar com o vídeo da outra pessoa");
+      clearSession();
+      return;
+    }
+    var st = currentState(false);
+    applyState({ mode: s.mode, videoId: s.videoId, url: s.url, direct: true, time: st.time || s.pausedTime, playing: true }, st.time || s.pausedTime);
+    if (typeof toast === "function") toast("Não consegui sincronizar — continuei de onde você pausou");
+    clearSession();
+  }
+
+  function applyState(state, target) {
+    suppressRemote(1000);
+    try {
+      if (state.mode === "web") {
+        if (typeof setW2gMode === "function") setW2gMode("web", true);
+        var vid = webVid();
+        var sameUrl = false;
+        try { sameUrl = !!(state.url && typeof w2gWebUrl !== "undefined" && state.url === w2gWebUrl); } catch (e) {}
+        if (state.direct && vid && sameUrl && bodyHas("w2g-direct-mp4")) {
+          if (Math.abs((vid.currentTime || 0) - target) > 0.35) vid.currentTime = target;
+          if (state.playing) { var p = vid.play(); if (p && p.catch) p.catch(function () {}); }
+          else vid.pause();
+        } else if (state.url && typeof loadW2gWeb === "function") {
+          loadW2gWeb(state.url, true, target, !!state.playing);
+        }
+      } else {
+        if (typeof setW2gMode === "function") setW2gMode("yt", true);
+        if (typeof w2gPlayer !== "undefined" && w2gPlayer) {
+          var curId = "";
+          try { curId = (typeof w2gCurrentId !== "undefined" && w2gCurrentId) || ""; } catch (e) {}
+          if (state.videoId && state.videoId !== curId) {
+            try { w2gCurrentId = state.videoId; } catch (e) {}
+            if (state.playing && w2gPlayer.loadVideoById) {
+              w2gPlayer.loadVideoById({ videoId: state.videoId, startSeconds: target });
+            } else if (w2gPlayer.cueVideoById) {
+              w2gPlayer.cueVideoById({ videoId: state.videoId, startSeconds: target });
+            } else if (w2gPlayer.loadVideoById) {
+              w2gPlayer.loadVideoById({ videoId: state.videoId, startSeconds: target });
+              setTimeout(function () { try { w2gPlayer.pauseVideo(); } catch (e) {} }, 500);
+            }
+          } else {
+            var cur = (w2gPlayer.getCurrentTime && w2gPlayer.getCurrentTime()) || 0;
+            if (Math.abs(cur - target) > 0.35 && w2gPlayer.seekTo) w2gPlayer.seekTo(target, true);
+            if (state.playing) { if (w2gPlayer.playVideo) w2gPlayer.playVideo(); }
+            else if (w2gPlayer.pauseVideo) w2gPlayer.pauseVideo();
+          }
+        }
+      }
+    } catch (e) {}
+    if (typeof window.__w2gRefreshLayout === "function") window.__w2gRefreshLayout();
+  }
+
+  function onSyncState(msg) {
+    if (!pending || msg.id !== pending.id) return;
+    var rtt = Date.now() - pending.requestedAt;
+    clearTimeout(pending.timer);
+    pending = null;
+    if (!session) return;
+    if (session.closed || session.userResumed) { clearSession(); return; }
+    if (!bodyHas("w2g-open")) { clearSession(); return; } /* fechou aqui: não reabre */
+    if (msg.open === false) { /* outra pessoa fechou: respeita, não reabre */
+      clearSession();
+      try { if (typeof closeW2g === "function") closeW2g(true); } catch (e) {}
+      return;
+    }
+    var target = (typeof msg.time === "number" ? msg.time : 0) +
+      (msg.playing ? Math.min(rtt / 2, 2000) / 1000 : 0);
+    var before = currentState(false);
+    var sameVideo = before.mode === msg.mode &&
+      (msg.mode === "web" ? before.url === msg.url : before.videoId === msg.videoId);
+    applyState(msg, target);
+    if (msg.playing && sameVideo && Math.abs(target - before.time) > 1.5 && typeof toast === "function") {
+      toast("Sincronizado com o vídeo da outra pessoa");
+    }
+    clearSession();
+  }
+
+  function respondSync(msg) {
+    var st = currentState(true);
+    try {
+      send({
+        type: "w2g-sync-state", id: msg.id,
+        open: st.open, mode: st.mode, videoId: st.videoId || "", url: st.url || "",
+        direct: !!st.direct, time: st.time || 0, playing: !!st.playing,
+        sentAt: Date.now()
+      });
+    } catch (e) {}
+  }
+
+  /* capture na window: roda antes do handler de layout (document), então
+     enxerga o vídeo ainda tocando, antes da pausa local */
+  window.addEventListener("play", function (e) {
+    if (isVoiceAudio(e.target)) { onAudioPlay(e.target); return; }
+    /* play manual no vídeo Web/MP4 durante a escuta */
+    if (session && e.target && e.target.id === "w2gWebVideo") {
+      var remote = false;
+      try { remote = !!w2gRemote; } catch (err) {}
+      if (!remote) { session.userResumed = true; if (pending) { clearTimeout(pending.timer); pending = null; } }
+    }
+  }, true);
+  ["pause", "ended"].forEach(function (ev) {
+    window.addEventListener(ev, function (e) {
+      if (isVoiceAudio(e.target)) onAudioStop();
+    }, true);
+  });
+
+  /* fechar o W2G (aqui ou do outro lado) cancela qualquer sync pendente */
+  try {
+    var _closeW2gSync = closeW2g;
+    closeW2g = function (remote) {
+      if (session) session.closed = true;
+      clearSession();
+      return _closeW2gSync(remote);
+    };
+  } catch (e) {}
+
+  /* tipos novos + segurar os comandos do outro lado enquanto ouve o áudio
+     (play/load/seek dela não interrompem a escuta; o sync no fim busca o
+     estado final dela). Versão antiga ignora os tipos novos: o handleData
+     base é uma cadeia de ifs sem else, desconhecido cai no vazio. */
+  try {
+    var _prevHandleDataSync = handleData;
+    handleData = function (msg) {
+      if (!msg) return _prevHandleDataSync(msg);
+      if (msg.type === "w2g-sync-request") { respondSync(msg); return; }
+      if (msg.type === "w2g-sync-state") { onSyncState(msg); return; }
+      if (session && !session.userResumed) {
+        if (msg.type === "w2g-play" || msg.type === "w2g-web-play") {
+          session.peerStarted = true; session.peerPaused = false;
+          return;
+        }
+        if (msg.type === "w2g-pause" || msg.type === "w2g-web-pause") {
+          session.peerPaused = true; session.peerStarted = false;
+          return _prevHandleDataSync(msg); /* pausa/seek dela pode aplicar já */
+        }
+        if (msg.type === "w2g-load") { session.remoteChanged = true; session.peerStarted = true; session.peerPaused = false; return; }
+        if (msg.type === "w2g-web-load") {
+          session.remoteChanged = true;
+          if (msg.playing) { session.peerStarted = true; session.peerPaused = false; }
+          return;
+        }
+        if (msg.type === "w2g-seek" || msg.type === "w2g-web-seek") {
+          session.remoteChanged = true;
+          if (msg.playing) { session.peerStarted = true; session.peerPaused = false; }
+          else { session.peerPaused = true; session.peerStarted = false; }
+          return;
+        }
+        if (msg.type === "w2g-mode") { session.remoteChanged = true; return; }
+      }
+      return _prevHandleDataSync(msg);
+    };
+  } catch (e) {}
+})();
+</script>
 </body>
 </html>
