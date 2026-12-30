@@ -1,7 +1,9 @@
 /* MessageX — service worker (PWA + push).
    Caminhos relativos: funciona em /MessageX/ (GitHub Pages) e em / (workers.dev).
-   index: network-first (nunca prende versão velha). Ícones/manifest: cache-first. */
-const CACHE = "messagex-shell-v1";
+   index/sw/manifest: rede sempre, sem cache HTTP (no-store) — versão nova
+   aparece na hora e ninguém fica preso na velha. Ícones: cache-first.
+   Ao mudar o app, suba o número do CACHE e o marcador mx-version do index. */
+const CACHE = "messagex-shell-v2";
 const ICONS = "https://messagex-contas.rukasuu.workers.dev/icons/";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest",
   ICONS + "icon-192.png", ICONS + "icon-512.png",
@@ -11,7 +13,8 @@ const SHELL = ["./", "./index.html", "./manifest.webmanifest",
 self.addEventListener("install", event => {
   event.waitUntil(
     caches.open(CACHE)
-      .then(cache => Promise.allSettled(SHELL.map(u => cache.add(u))))
+      .then(cache => Promise.allSettled(SHELL.map(u =>
+        cache.add(new Request(u, { cache: "reload" })))))
       .then(() => self.skipWaiting())
       .catch(() => self.skipWaiting())
   );
@@ -34,17 +37,27 @@ self.addEventListener("fetch", event => {
 
   const isPage = req.mode === "navigate" ||
     url.pathname.endsWith("/") || url.pathname.endsWith("/index.html");
-  if (isPage) {
-    /* network-first: versão nova aparece na hora; cache só segura o offline */
+  const isManifest = url.pathname.endsWith("/manifest.webmanifest");
+  if (isPage || isManifest) {
+    /* rede de verdade, ignorando o cache HTTP: fetch(req) comum podia
+       devolver a cópia velha revalidada e prender a pessoa nela.
+       O cache do SW só entra se a rede falhar (offline). */
     event.respondWith(
-      fetch(req)
+      fetch(new Request(url.href, {
+        cache: "no-store", credentials: "same-origin",
+        headers: req.headers
+      }))
         .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE).then(cache => cache.put("./index.html", copy)).catch(() => {});
+          if (res.ok && isPage && !req.headers.get("range")) {
+            const copy = res.clone();
+            caches.open(CACHE).then(cache => cache.put("./index.html", copy)).catch(() => {});
+          }
           return res;
         })
-        .catch(() => caches.match("./index.html", { ignoreSearch: true })
-          .then(hit => hit || caches.match("./", { ignoreSearch: true })))
+        .catch(() => isPage
+          ? caches.match("./index.html", { ignoreSearch: true })
+              .then(hit => hit || caches.match("./", { ignoreSearch: true }))
+          : caches.match(req, { ignoreSearch: true }))
     );
     return;
   }

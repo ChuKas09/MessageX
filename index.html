@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
+<meta name="mx-version" content="3">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,6 +14,94 @@
 <link rel="icon" type="image/png" sizes="64x64" href="https://messagex-contas.rukasuu.workers.dev/icons/favicon.png">
 <link rel="apple-touch-icon" sizes="180x180" href="https://messagex-contas.rukasuu.workers.dev/icons/apple-touch-icon.png">
 
+<script>
+/* Atualização automática: ninguém fica preso em versão velha.
+   Compara o marcador desta página com o do index servido (no-store, só o
+   comecinho via Range) e recarrega uma vez se houver versão nova.
+   Preserva ?convite=/?sala= e a sessão salva; offline, não faz nada. */
+(function () {
+  var MX_VERSION = "3";
+  window.__mxVersion = MX_VERSION;
+  var lastCheck = 0, checking = false;
+  try { /* limpa os parâmetros anti-cache da URL sem tocar nos demais */
+    var q = new URLSearchParams(location.search);
+    if (q.has("mxv") || q.has("mxt")) {
+      q.delete("mxv"); q.delete("mxt");
+      history.replaceState(null, "", location.pathname +
+        (q.toString() ? "?" + q.toString() : "") + location.hash);
+    }
+  } catch (e) {}
+  function typing() {
+    var el = document.getElementById("msgInput");
+    return !!(el && el.value && el.value.trim());
+  }
+  function reloadOnce(key, value, extra) {
+    try {
+      if (sessionStorage.getItem(key) === value) return false;
+      sessionStorage.setItem(key, value);
+    } catch (e) {}
+    var q = new URLSearchParams(location.search);
+    q.set("mxv", extra); q.set("mxt", String(Date.now()));
+    location.replace(location.pathname + "?" + q.toString() + location.hash);
+    return true;
+  }
+  function checkVersion() {
+    if (checking || !navigator.onLine) return;
+    if (Date.now() - lastCheck < 60 * 1000) return;
+    lastCheck = Date.now(); checking = true;
+    fetch(location.pathname + "?mxcheck=" + Date.now(), {
+      cache: "no-store", credentials: "same-origin",
+      headers: { "Range": "bytes=0-8191" }
+    }).then(function (res) {
+      if (!res.ok && res.status !== 206) return "";
+      if (res.body && res.body.getReader) {
+        var reader = res.body.getReader(), chunks = [], total = 0;
+        var pump = function () {
+          return reader.read().then(function (r) {
+            if (r.done || total > 16384) {
+              try { reader.cancel(); } catch (e) {}
+              return new TextDecoder().decode(
+                chunks.reduce(function (a, c) {
+                  var out = new Uint8Array(a.length + c.length);
+                  out.set(a); out.set(c, a.length); return out;
+                }, new Uint8Array(0)));
+            }
+            chunks.push(r.value); total += r.value.length;
+            return pump();
+          });
+        };
+        return pump();
+      }
+      return res.text();
+    }).then(function (head) {
+      var m = /name="mx-version" content="([^"]+)"/.exec(head || "");
+      if (m && m[1] !== MX_VERSION && !typing())
+        reloadOnce("mx-ver-reload", m[1], m[1]);
+    }).catch(function () {}).then(function () { checking = false; });
+  }
+  /* SW novo assumiu o controle: recarrega uma vez pra rodar o código novo.
+     Na primeira instalação (sem controller anterior) não recarrega. */
+  if ("serviceWorker" in navigator) {
+    var hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (!hadController || typing()) return;
+      var last = 0;
+      try { last = Number(sessionStorage.getItem("mx-sw-reload") || 0); } catch (e) {}
+      if (Date.now() - last < 60 * 1000) return; /* trava anti-loop */
+      try { sessionStorage.setItem("mx-sw-reload", String(Date.now())); } catch (e) {}
+      location.reload();
+    });
+  }
+  window.addEventListener("load", function () { setTimeout(checkVersion, 1500); });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && Date.now() - lastCheck > 10 * 60 * 1000) checkVersion();
+  });
+  window.addEventListener("pageshow", function (e) {
+    if (e.persisted) { lastCheck = 0; checkVersion(); } /* aba restaurada do bfcache */
+  });
+  window.__mxCheckVersion = checkVersion;
+})();
+</script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script async src="https://www.instagram.com/embed.js"></script>
@@ -11152,8 +11241,18 @@ if (typeof module !== "undefined" && module.exports) {
     if (!("serviceWorker" in navigator)) return Promise.resolve(null);
     if (location.protocol !== "https:" && location.hostname !== "localhost" &&
         location.hostname !== "127.0.0.1") return Promise.resolve(null);
-    return navigator.serviceWorker.register("./sw.js")
-      .then(function (reg) { swRegistration = reg; return reg; })
+    return navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+      .then(function (reg) {
+        swRegistration = reg;
+        var askUpdate = function () { reg.update().catch(function () {}); };
+        askUpdate(); /* procura SW novo já na abertura */
+        setInterval(askUpdate, 30 * 60 * 1000);
+        document.addEventListener("visibilitychange", function () {
+          if (!document.hidden) askUpdate();
+        });
+        window.addEventListener("focus", askUpdate);
+        return reg;
+      })
       .catch(function () { return null; });
   }
   function pushSupported() {
