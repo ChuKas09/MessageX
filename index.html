@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="3">
+<meta name="mx-version" content="4">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,6 +13,42 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="64x64" href="https://messagex-contas.rukasuu.workers.dev/icons/favicon.png">
 <link rel="apple-touch-icon" sizes="180x180" href="https://messagex-contas.rukasuu.workers.dev/icons/apple-touch-icon.png">
+<style>
+  /* boot limpo: nada de piscar versao intermediaria (tique estilo WhatsApp,
+     lobby de sala, tema pela metade) enquanto sessao/versao resolvem */
+  html { background: #1b242d; }
+  .msg .meta, .waItem time, .waItem .ticks { display: none !important; }
+  #mxBoot { position: fixed; inset: 0; z-index: 999; background: #1b242d; color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+    font-family: system-ui, sans-serif; transition: opacity .25s ease; }
+  #mxBoot .mxBootLogo { font-size: 40px; font-weight: 400; letter-spacing: .5px; }
+  #mxBoot .mxBootSpin { width: 34px; height: 34px; border-radius: 50%;
+    border: 3px solid #2a3742; border-top-color: #3797f0; animation: mxBootSpin .9s linear infinite; }
+  @keyframes mxBootSpin { to { transform: rotate(360deg); } }
+  #mxBoot.mxBootDone { opacity: 0; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { #mxBoot .mxBootSpin { animation: none; } }
+</style>
+<script>
+/* Segura a tela de carregamento ate: (a) o app sinalizar que sessao/tela
+   assentaram e (b) a checagem de versao terminar (se precisar recarregar,
+   recarrega daqui, sem mostrar versao intermediaria). Tetos de seguranca
+   garantem que nunca fica preso no carregamento. */
+(function () {
+  var appReady = false, versionSettled = false, hidden = false;
+  function maybeHide() {
+    if (hidden || !appReady || !versionSettled) return;
+    hidden = true;
+    var el = document.getElementById("mxBoot");
+    if (!el) return;
+    el.classList.add("mxBootDone");
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 300);
+  }
+  window.__mxBootReady = function () { appReady = true; maybeHide(); };
+  window.__mxBootVersionSettled = function () { versionSettled = true; maybeHide(); };
+  setTimeout(function () { versionSettled = true; maybeHide(); }, 1800);
+  setTimeout(function () { appReady = true; versionSettled = true; maybeHide(); }, 6000);
+})();
+</script>
 
 <script>
 /* Atualização automática: ninguém fica preso em versão velha.
@@ -20,7 +56,7 @@
    comecinho via Range) e recarrega uma vez se houver versão nova.
    Preserva ?convite=/?sala= e a sessão salva; offline, não faz nada. */
 (function () {
-  var MX_VERSION = "3";
+  var MX_VERSION = "4";
   window.__mxVersion = MX_VERSION;
   var lastCheck = 0, checking = false;
   try { /* limpa os parâmetros anti-cache da URL sem tocar nos demais */
@@ -46,7 +82,8 @@
     return true;
   }
   function checkVersion() {
-    if (checking || !navigator.onLine) return;
+    if (checking) return;
+    if (!navigator.onLine) { if (window.__mxBootVersionSettled) window.__mxBootVersionSettled(); return; }
     if (Date.now() - lastCheck < 60 * 1000) return;
     lastCheck = Date.now(); checking = true;
     fetch(location.pathname + "?mxcheck=" + Date.now(), {
@@ -77,7 +114,10 @@
       var m = /name="mx-version" content="([^"]+)"/.exec(head || "");
       if (m && m[1] !== MX_VERSION && !typing())
         reloadOnce("mx-ver-reload", m[1], m[1]);
-    }).catch(function () {}).then(function () { checking = false; });
+    }).catch(function () {}).then(function () {
+      checking = false;
+      if (window.__mxBootVersionSettled) window.__mxBootVersionSettled();
+    });
   }
   /* SW novo assumiu o controle: recarrega uma vez pra rodar o código novo.
      Na primeira instalação (sem controller anterior) não recarrega. */
@@ -93,6 +133,7 @@
     });
   }
   window.addEventListener("load", function () { setTimeout(checkVersion, 1500); });
+  document.addEventListener("DOMContentLoaded", function () { setTimeout(checkVersion, 50); });
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && Date.now() - lastCheck > 10 * 60 * 1000) checkVersion();
   });
@@ -703,6 +744,11 @@
   .w2gTabs button { background: #334155; }
   .w2gTabs button.active { background: #3797f0; }
   .w2gStage #w2gWebFrame, .w2gStage #w2gWebVideo { display: none; }
+  #w2gThumb { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #000; cursor: pointer; }
+  #w2gThumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .75; }
+  #w2gThumb .w2gThumbPlay { position: relative; width: 64px; height: 64px; border-radius: 50%; background: rgba(0,0,0,.65); color: #fff; display: grid; place-items: center; font-size: 26px; padding-left: 4px; }
+  #w2gThumb .w2gThumbMsg { position: relative; color: #fff; font-size: 13px; text-shadow: 0 1px 4px #000; padding: 0 16px; text-align: center; }
+  body.w2g-web #w2gThumb { display: none !important; }
   body.w2g-yt .w2gStage #w2gPlayer { display: block; }
   body.w2g-web .w2gStage #w2gPlayer { display: none; }
   body.w2g-web:not(.w2g-direct-mp4) .w2gStage #w2gWebFrame { display: block; }
@@ -890,8 +936,15 @@
   #messages > .f-sticker { position: absolute; pointer-events: auto; margin: 0; }
   #messages.fs-hidden > .f-sticker { display: none; }
 
-  #typing { height: auto; display: flex; align-items: center; gap: 8px; padding: 4px 12px; text-shadow: none; }
-  #typing:empty { display: none; }
+  /* digitando: faixa própria no fluxo, acima do composer, sem sobrepor.
+     Sem ninguém digitando ela fecha de verdade (zero altura, sem espação);
+     abrindo/fechando com transição curta e a conversa acompanhando a
+     rolagem, ninguém pula. */
+  #typing { height: 44px; min-height: 44px; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 12px; text-shadow: none; position: relative; z-index: 3; background: transparent; overflow: hidden; transition: height .18s ease, min-height .18s ease, padding .18s ease, opacity .18s ease; }
+  #typing:empty { height: 0; min-height: 0; padding-top: 0; padding-bottom: 0; opacity: 0; }
+  /* conversa curta ancora embaixo, junto do composer: nada de vão gigante
+     entre a última mensagem e o campo quando tem pouca mensagem */
+  #messages::before { content: ""; margin-top: auto; }
   .tAv { width: 28px; height: 28px; border-radius: 50%; background: #e86aa6 center/cover; display: grid; place-items: center; color: #fff; font-weight: 700; }
   .tDots { display: flex; gap: 6px; background: #262626; border-radius: 20px; padding: 13px 14px 9px; }
   .tDots i { width: 8px; height: 8px; border-radius: 50%; background: #a8b0b8; animation: tDot 1.6s ease-in-out infinite; }
@@ -1181,6 +1234,7 @@ h1,h2,h3,button:not(#messages *),label:not(#messages *),#peerName,#emptyPeerName
 <style>.msg>.hora{grid-column:auto!important;grid-row:auto!important}</style>
 </head>
 <body>
+<div id="mxBoot" aria-label="Carregando o MessageX"><div class="mxBootLogo">MessageX</div><div class="mxBootSpin"></div></div>
 
 <div id="profileScreen">
   <div class="pTop"><button type="button" id="pBack"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><button type="button" id="pGear"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button></div>
@@ -1202,6 +1256,18 @@ h1,h2,h3,button:not(#messages *),label:not(#messages *),#peerName,#emptyPeerName
 <div id="toast"></div>
 
 <div id="bgLayer"><div id="bgImg"></div></div>
+<script>
+/* fundo salvo neste aparelho: aplica antes de qualquer tela aparecer */
+try {
+  var __mxBg = JSON.parse(localStorage.getItem("mx-bg") || "null");
+  if (__mxBg && __mxBg.img) {
+    document.getElementById("bgLayer").style.background = "#0b0b0f";
+    document.getElementById("bgImg").style.backgroundImage = "url(" + __mxBg.img + ")";
+  } else if (__mxBg && __mxBg.css) {
+    document.getElementById("bgLayer").style.background = __mxBg.css;
+  }
+} catch (e) {}
+</script>
 
 <div id="chatList">
   <div class="clTop"><h1>MessageX</h1><button type="button" id="clMenu" aria-label="Sair da sala">⋮</button></div>
@@ -2549,26 +2615,46 @@ function syncSliders() {
   $("fz").value = bgFrame.z; $("fx").value = bgFrame.x; $("fy").value = bgFrame.y;
 }
 
+function saveBgLocal() {
+  try {
+    if (bgIsImage) {
+      var img = $("bgImg").style.backgroundImage || "";
+      var m = img.match(/^url\("?(data:[^")]+)"?\)$/);
+      if (m) localStorage.setItem("mx-bg", JSON.stringify({ img: m[1], frame: bgFrame }));
+    }
+  } catch (e) { /* imagem grande demais pro armazenamento local: o correio guarda */ }
+}
 function setBgCss(css) {
   bgIsImage = false;
   $("bgImg").style.backgroundImage = "none";
   $("frameBox").classList.remove("on");
   $("bgLayer").style.background = css;
+  try { localStorage.setItem("mx-bg", JSON.stringify({ css: css })); } catch (e) {}
 }
 
-function setBgImage(dataUrl) {
+function setBgImage(dataUrl, frame) {
   bgIsImage = true;
-  bgFrame = { x: 50, y: 50, z: 100 };
+  bgFrame = frame && typeof frame.x === "number" ? frame : { x: 50, y: 50, z: 100 };
   syncSliders();
   $("bgLayer").style.background = "#0b0b0f";
   $("bgImg").style.backgroundImage = `url(${dataUrl})`;
   $("frameBox").classList.add("on");
   applyFrame();
+  saveBgLocal();
 }
+/* boot: fundo salvo volta com enquadramento, sem esperar o correio */
+(function restoreBg() {
+  try {
+    var saved = JSON.parse(localStorage.getItem("mx-bg") || "null");
+    if (saved && saved.img) setBgImage(saved.img, saved.frame);
+    else if (saved && saved.css) setBgCss(saved.css);
+  } catch (e) {}
+})();
 
 function onFrameInput() {
   bgFrame = { x: +$("fx").value, y: +$("fy").value, z: +$("fz").value };
   applyFrame();
+  saveBgLocal();
   send({ type: "bgframe", ...bgFrame });
 }
 ["fz","fx","fy"].forEach(id => $(id).addEventListener("input", onFrameInput));
@@ -2595,7 +2681,7 @@ async function sendMedia(kind, dataUrl, mime) {
   seenIds.add(id);
   const rep = (kind !== "bgimg" && replyingTo) ? { ...replyingTo } : null;
   const sp = (kind !== "bgimg") ? spoilerMode : false;
-  if (kind === "bgimg") setBgImage(dataUrl);
+  if (kind === "bgimg") { setBgImage(dataUrl); send({ type: "bg", img: dataUrl }); }
   else {
     addMedia(id, myName, myColor, kind, dataUrl, true, rep, sp);
     if (rep) clearReply();
@@ -3768,7 +3854,7 @@ $("msgInput").addEventListener("input", () => {
   const now = Date.now();
   if (now - lastTypingSent > 1500) { send({ type: "typing", name: myName }); lastTypingSent = now; }
 });
-function hideTyping() { clearTimeout(typingTimer); $("typing").textContent = ""; }
+function hideTyping() { clearTimeout(typingTimer); const b = $("typing"); b.textContent = ""; delete b.dataset.who; }
 function showTyping(name, privado) {
   if (privado ? currentChatKey !== "ai" : currentChatKey === "ai") return;
   const box = $("typing");
@@ -3782,6 +3868,10 @@ function showTyping(name, privado) {
   }
   if (src.startsWith("data:")) { av.style.backgroundImage = 'url("' + src + '")'; av.textContent = ""; }
   else av.textContent = String(name).charAt(0).toUpperCase();
+  /* se estava no fim da conversa, acompanha: a última mensagem sobe junto
+     em vez de ficar cortada atrás do indicador */
+  if (typeof isNearBottom === "function" && isNearBottom() && typeof scrollToEnd === "function")
+    requestAnimationFrame(scrollToEnd);
   clearTimeout(typingTimer);
   typingTimer = setTimeout(hideTyping, 2500);
 }
@@ -4788,11 +4878,12 @@ function handleData(msg) {
   if (msg.type === "fx") runFx(msg.name);
   if (msg.type === "move") playMove(msg.i, false);
   if (msg.type === "reset") resetBoard();
-  if (msg.type === "bg") setBgCss(msg.css);
+  if (msg.type === "bg") { if (msg.img) setBgImage(msg.img); else if (msg.css) setBgCss(msg.css); }
   if (msg.type === "bgframe") {
     bgFrame = { x: msg.x, y: msg.y, z: msg.z };
     syncSliders();
     applyFrame();
+    saveBgLocal();
   }
   if (msg.type === "media-start") {
     incoming[msg.id] = { ...msg, parts: new Array(msg.total) };
@@ -4868,36 +4959,129 @@ function extractYouTubeId(raw) {
   return m ? m[1] : null;
 }
 
-window.onYouTubeIframeAPIReady = function() {
+/* Player criado SÓ com o palco visível: nascer dentro de display:none
+   deixava o iframe 0x0 e o vídeo preto no celular (principalmente quando
+   o outro lado mandava o link). Host nocookie + origin explícita evitam o
+   bloqueio por cookie de terceiro/referrer em navegadores como o Opera. */
+let w2gApiReady = false;
+let w2gCreating = false;
+let w2gPending = null; /* {videoId, time, playing} aguardando player */
+let w2gApiRetries = 0;
+
+function w2gThumb(videoId) {
+  const stage = document.querySelector(".w2gStage");
+  if (!stage) return;
+  let th = document.getElementById("w2gThumb");
+  if (!videoId) { if (th) th.remove(); return; }
+  if (!th) {
+    th = document.createElement("div");
+    th.id = "w2gThumb";
+    th.innerHTML = '<img alt=""><span class="w2gThumbPlay">▶</span><span class="w2gThumbMsg">Carregando vídeo…</span>';
+    th.onclick = () => {
+      /* toque = gesto: destrava autoplay com som e sincroniza o play */
+      if (w2gReady && w2gPlayer && w2gPlayer.playVideo) {
+        try { w2gPlayer.unMute && w2gPlayer.unMute(); } catch (e) {}
+        w2gPlayer.playVideo();
+      } else if (w2gCurrentId) {
+        loadW2gVideo(w2gCurrentId, false);
+      }
+    };
+    stage.appendChild(th);
+  }
+  const img = th.querySelector("img");
+  const src = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+  if (img.getAttribute("src") !== src) img.src = src;
+  th.style.display = "flex";
+}
+function w2gThumbHide() {
+  const th = document.getElementById("w2gThumb");
+  if (th) th.style.display = "none";
+}
+function w2gApplyPending() {
+  if (!w2gReady || !w2gPlayer || !w2gPending) return;
+  const p = w2gPending;
+  w2gPending = null;
+  w2gRemote = true;
+  try {
+    if (p.playing) {
+      w2gPlayer.loadVideoById({ videoId: p.videoId, startSeconds: p.time || 0 });
+    } else {
+      /* cue mostra a capa do vídeo sem autoplay: nunca fica preto;
+         o play (daqui ou do outro lado) sincroniza depois */
+      w2gPlayer.cueVideoById({ videoId: p.videoId, startSeconds: p.time || 0 });
+    }
+  } catch (e) {}
+  setTimeout(() => { w2gRemote = false; }, 800);
+}
+function ensureW2gPlayer() {
+  if (w2gPlayer || w2gCreating) return;
+  if (!document.body.classList.contains("w2g-open")) return; /* palco escondido: não cria */
+  if (!w2gApiReady || typeof YT === "undefined" || !YT.Player) {
+    /* API não carregou (rede/bloqueio): tenta de novo em vez de ficar preto pra sempre */
+    if (w2gApiRetries < 6) {
+      w2gApiRetries++;
+      const sc = document.createElement("script");
+      sc.src = "https://www.youtube.com/iframe_api";
+      document.head.appendChild(sc);
+      setTimeout(ensureW2gPlayer, 1500);
+    } else if (w2gCurrentId) {
+      const msg = document.querySelector("#w2gThumb .w2gThumbMsg");
+      if (msg) msg.textContent = "Toque pra tentar carregar de novo";
+    }
+    return;
+  }
+  w2gCreating = true;
   w2gPlayer = new YT.Player("w2gPlayer", {
     width: "100%",
     height: "100%",
-    playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+    host: "https://www.youtube-nocookie.com",
+    playerVars: { playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin },
     events: {
       onReady: () => {
         w2gReady = true;
-        if (w2gPendingId) {
-          w2gPlayer.loadVideoById(w2gPendingId);
-          w2gPendingId = null;
-        }
+        w2gCreating = false;
+        w2gApplyPending();
       },
       onStateChange: e => {
+        if (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.PAUSED ||
+            e.data === YT.PlayerState.CUED) w2gThumbHide();
         if (w2gRemote || !conn || !conn.open) return;
         const t = w2gPlayer ? (w2gPlayer.getCurrentTime() || 0) : 0;
         if (e.data === YT.PlayerState.PLAYING) {
-          send({ type: "w2g-play", time: t });
+          send({ type: "w2g-play", time: t, videoId: w2gCurrentId });
         } else if (e.data === YT.PlayerState.PAUSED) {
-          send({ type: "w2g-pause", time: t });
+          send({ type: "w2g-pause", time: t, videoId: w2gCurrentId });
         }
+      },
+      onError: e => {
+        /* 101/150: dono proibiu embed; 100: vídeo sumiu/privado */
+        const msg = document.querySelector("#w2gThumb .w2gThumbMsg");
+        if (w2gCurrentId) w2gThumb(w2gCurrentId);
+        if (msg) msg.textContent = (e.data === 101 || e.data === 150)
+          ? "Este vídeo não permite assistir fora do YouTube. Tenta outro link."
+          : "Não consegui carregar este vídeo. Tenta outro link.";
+        if (typeof toast === "function") toast("O YouTube não liberou esse vídeo aqui dentro.");
       }
     }
   });
+}
+window.onYouTubeIframeAPIReady = function() {
+  w2gApiReady = true;
+  ensureW2gPlayer();
 };
 
 function openW2g(remote) {
   document.body.classList.add("w2g-open");
   fitToVisibleArea();
-  if (!remote) send({ type: "w2g-open" });
+  ensureW2gPlayer();
+  if (!remote) {
+    send({ type: "w2g-open" });
+    /* entrou depois: pede o estado atual pra pegar vídeo/tempo do outro lado */
+    if (!w2gCurrentId) setTimeout(() => {
+      if (!w2gCurrentId && document.body.classList.contains("w2g-open"))
+        send({ type: "w2g-state-request" });
+    }, 400);
+  }
 }
 
 function closeW2g(remote) {
@@ -4909,18 +5093,23 @@ function closeW2g(remote) {
   if (!remote) send({ type: "w2g-close" });
 }
 
-function loadW2gVideo(videoId, remote) {
+function loadW2gVideo(videoId, remote, time, playing) {
   if (!videoId) return;
   w2gCurrentId = videoId;
+  if (typeof setW2gMode === "function") setW2gMode("yt", true);
   openW2g(true);
-  if (w2gReady && w2gPlayer && w2gPlayer.loadVideoById) {
-    w2gRemote = true;
-    w2gPlayer.loadVideoById(videoId);
-    setTimeout(() => { w2gRemote = false; }, 600);
-  } else {
-    w2gPendingId = videoId;
+  w2gThumb(videoId); /* capa visível enquanto carrega: nunca tela preta */
+  /* quem colou o link deu o gesto: toca. Quem recebeu: cue com a capa,
+     play sincroniza quando um dos dois der play (autoplay remoto com som
+     é bloqueado pelo navegador e era parte do "preto") */
+  const wantPlay = playing !== undefined ? !!playing : !remote;
+  w2gPending = { videoId, time: time || 0, playing: wantPlay };
+  ensureW2gPlayer();
+  w2gApplyPending();
+  if (!remote) {
+    send({ type: "w2g-load", videoId, time: time || 0, playing: wantPlay });
+    if (wantPlay) send({ type: "w2g-play", time: time || 0, videoId });
   }
-  if (!remote) send({ type: "w2g-load", videoId });
 }
 
 $("plusW2g").onclick = () => { closeLayer("plus"); openW2g(false); };
@@ -4945,11 +5134,33 @@ const _prevHandleDataW2g = handleData;
 handleData = function(msg) {
   if (msg.type === "w2g-open") { openW2g(true); return; }
   if (msg.type === "w2g-close") { closeW2g(true); return; }
-  if (msg.type === "w2g-load") { loadW2gVideo(msg.videoId, true); return; }
-  if (msg.type === "w2g-play" && w2gReady && w2gPlayer) {
+  if (msg.type === "w2g-load") { loadW2gVideo(msg.videoId, true, msg.time || 0, false); return; }
+  if (msg.type === "w2g-state-request") {
+    if (w2gCurrentId) {
+      let t = 0, playing = false;
+      try {
+        if (w2gReady && w2gPlayer) {
+          t = w2gPlayer.getCurrentTime() || 0;
+          playing = w2gPlayer.getPlayerState() === 1;
+        }
+      } catch (e) {}
+      send({ type: "w2g-seek", videoId: w2gCurrentId, time: t, playing });
+    }
+    return;
+  }
+  if (msg.type === "w2g-play") {
+    if (msg.videoId && msg.videoId !== w2gCurrentId) {
+      loadW2gVideo(msg.videoId, true, msg.time || 0, true);
+      return;
+    }
+    if (!w2gReady || !w2gPlayer) {
+      if (w2gCurrentId) loadW2gVideo(w2gCurrentId, true, msg.time || 0, true);
+      return;
+    }
     w2gRemote = true;
     const cur = w2gPlayer.getCurrentTime() || 0;
     if (Math.abs(cur - msg.time) > 1.5) w2gPlayer.seekTo(msg.time, true);
+    w2gThumbHide();
     w2gPlayer.playVideo();
     setTimeout(() => { w2gRemote = false; }, 400);
     return;
@@ -4962,16 +5173,19 @@ handleData = function(msg) {
     setTimeout(() => { w2gRemote = false; }, 400);
     return;
   }
-  if (msg.type === "w2g-seek" && w2gReady && w2gPlayer) {
-    w2gRemote = true;
+  if (msg.type === "w2g-seek") {
     if (msg.videoId && msg.videoId !== w2gCurrentId) {
-      w2gCurrentId = msg.videoId;
-      w2gPlayer.loadVideoById({ videoId: msg.videoId, startSeconds: msg.time || 0 });
-    } else {
-      w2gPlayer.seekTo(msg.time || 0, true);
-      if (msg.playing) w2gPlayer.playVideo();
-      else w2gPlayer.pauseVideo();
+      loadW2gVideo(msg.videoId, true, msg.time || 0, !!msg.playing);
+      return;
     }
+    if (!w2gReady || !w2gPlayer) {
+      if (w2gCurrentId) loadW2gVideo(w2gCurrentId, true, msg.time || 0, !!msg.playing);
+      return;
+    }
+    w2gRemote = true;
+    w2gPlayer.seekTo(msg.time || 0, true);
+    if (msg.playing) { w2gThumbHide(); w2gPlayer.playVideo(); }
+    else w2gPlayer.pauseVideo();
     setTimeout(() => { w2gRemote = false; }, 600);
     return;
   }
@@ -11025,6 +11239,7 @@ if (typeof module !== "undefined" && module.exports) {
       });
   }
   function contaLoading(text, error) {
+    if (error && window.__mxBootReady) window.__mxBootReady();
     lobbyPage("conta", "MessageX");
     $("mxContaText").textContent = text;
     $("mxContaErr").textContent = error || "";
@@ -11091,7 +11306,9 @@ if (typeof module !== "undefined" && module.exports) {
       ? carregarSala(roomCode).catch(function () {}) : Promise.resolve();
     loadLocal.then(function () { return loadPending(); })
       .then(function () { return loadHistory(); })
-      .then(function () { sortRoomMessages(); renderChatList(); updateBadge(); });
+      .then(function () { sortRoomMessages(); renderChatList(); updateBadge(); })
+      .then(function () { if (window.__mxBootReady) window.__mxBootReady(); })
+      .catch(function () { if (window.__mxBootReady) window.__mxBootReady(); });
     initPushAfterLogin();
     return true;
   }
@@ -11122,6 +11339,7 @@ if (typeof module !== "undefined" && module.exports) {
         clearAccountSession();
         restoreStashedRoom();
         lobbyPage("convite", "Entrar com convite");
+        if (window.__mxBootReady) window.__mxBootReady();
         $("mxConviteErr").textContent = "Sua sessão neste aparelho expirou. Entra com um convite novo.";
         return;
       }
@@ -11720,6 +11938,9 @@ if (typeof module !== "undefined" && module.exports) {
     bootAccount();
   } else if (accountIntent && conviteParam) {
     lobbyPage("convite", "Entrar com convite");
+    if (window.__mxBootReady) window.__mxBootReady();
+  } else {
+    if (window.__mxBootReady) window.__mxBootReady();
   }
   /* sem sessão e sem convite: lobby de sala antigo, com "Entrar com convite" */
 })();
