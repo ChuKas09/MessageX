@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="4">
+<meta name="mx-version" content="5">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -748,6 +748,8 @@
   #w2gThumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .75; }
   #w2gThumb .w2gThumbPlay { position: relative; width: 64px; height: 64px; border-radius: 50%; background: rgba(0,0,0,.65); color: #fff; display: grid; place-items: center; font-size: 26px; padding-left: 4px; }
   #w2gThumb .w2gThumbMsg { position: relative; color: #fff; font-size: 13px; text-shadow: 0 1px 4px #000; padding: 0 16px; text-align: center; }
+  #w2gThumb .w2gThumbDiag { position: relative; color: rgba(255,255,255,.65); font-size: 11px; text-shadow: 0 1px 4px #000; }
+  #w2gThumb .w2gThumbOpen { position: relative; display: none; background: rgba(0,0,0,.65); color: #fff; border: 1px solid rgba(255,255,255,.4); border-radius: 999px; padding: 7px 14px; font-size: 13px; text-decoration: none; }
   body.w2g-web #w2gThumb { display: none !important; }
   body.w2g-yt .w2gStage #w2gPlayer { display: block; }
   body.w2g-web .w2gStage #w2gPlayer { display: none; }
@@ -4967,6 +4969,29 @@ let w2gApiReady = false;
 let w2gCreating = false;
 let w2gPending = null; /* {videoId, time, playing} aguardando player */
 let w2gApiRetries = 0;
+let w2gHostAlt = false; /* 2ª tentativa: host youtube.com (Opera às vezes barra o nocookie) */
+let w2gReadyTimer = null;
+let w2gLastError = "";
+/* A API pode ficar pronta ANTES deste script definir onYouTubeIframeAPIReady
+   (cache rápido, ex.: Opera): o callback se perde e w2gApiReady fica false
+   pra sempre, mesmo com YT.Player disponível. Por isso a fonte da verdade
+   é a presença de YT.Player, nunca só a flag do callback. */
+function w2gApiAvailable() {
+  return typeof YT !== "undefined" && !!YT.Player;
+}
+function w2gDiag(text) {
+  w2gLastError = text || "";
+  const d = document.querySelector("#w2gThumb .w2gThumbDiag");
+  if (d) d.textContent = w2gLastError;
+}
+function w2gShowFallback(show) {
+  const a = document.querySelector("#w2gThumb .w2gThumbOpen");
+  if (!a) return;
+  if (show && w2gCurrentId) {
+    a.href = "https://www.youtube.com/watch?v=" + w2gCurrentId;
+    a.style.display = "block";
+  } else a.style.display = "none";
+}
 
 function w2gThumb(videoId) {
   const stage = document.querySelector(".w2gStage");
@@ -4976,13 +5001,23 @@ function w2gThumb(videoId) {
   if (!th) {
     th = document.createElement("div");
     th.id = "w2gThumb";
-    th.innerHTML = '<img alt=""><span class="w2gThumbPlay">▶</span><span class="w2gThumbMsg">Carregando vídeo…</span>';
+    th.innerHTML = '<img alt=""><span class="w2gThumbPlay">▶</span><span class="w2gThumbMsg">Carregando vídeo…</span><span class="w2gThumbDiag"></span><a class="w2gThumbOpen" target="_blank" rel="noopener">Abrir no YouTube</a>';
+    th.querySelector(".w2gThumbOpen").addEventListener("click", e => e.stopPropagation());
     th.onclick = () => {
       /* toque = gesto: destrava autoplay com som e sincroniza o play */
-      if (w2gReady && w2gPlayer && w2gPlayer.playVideo) {
+      if (!w2gLastError && w2gReady && w2gPlayer && w2gPlayer.playVideo) {
         try { w2gPlayer.unMute && w2gPlayer.unMute(); } catch (e) {}
         w2gPlayer.playVideo();
       } else if (w2gCurrentId) {
+        /* nova tentativa de verdade: zera retries e, se já falhou uma vez,
+           recria o player no host alternativo em vez de repetir o erro */
+        w2gApiRetries = 0;
+        if (w2gLastError && w2gPlayer) w2gDestroyPlayer();
+        if (w2gLastError) w2gHostAlt = true;
+        w2gDiag("");
+        w2gShowFallback(false);
+        const msg = th.querySelector(".w2gThumbMsg");
+        if (msg) msg.textContent = "Carregando vídeo…";
         loadW2gVideo(w2gCurrentId, false);
       }
     };
@@ -5013,33 +5048,57 @@ function w2gApplyPending() {
   } catch (e) {}
   setTimeout(() => { w2gRemote = false; }, 800);
 }
+function w2gDestroyPlayer() {
+  clearTimeout(w2gReadyTimer);
+  try { if (w2gPlayer && w2gPlayer.destroy) w2gPlayer.destroy(); } catch (e) {}
+  w2gPlayer = null;
+  w2gReady = false;
+  w2gCreating = false;
+  /* YT.Player troca o div por iframe; recria o div pro próximo player */
+  const stage = document.querySelector(".w2gStage");
+  if (stage && !document.getElementById("w2gPlayer")) {
+    const div = document.createElement("div");
+    div.id = "w2gPlayer";
+    stage.insertBefore(div, stage.firstChild);
+  }
+}
 function ensureW2gPlayer() {
   if (w2gPlayer || w2gCreating) return;
   if (!document.body.classList.contains("w2g-open")) return; /* palco escondido: não cria */
-  if (!w2gApiReady || typeof YT === "undefined" || !YT.Player) {
-    /* API não carregou (rede/bloqueio): tenta de novo em vez de ficar preto pra sempre */
-    if (w2gApiRetries < 6) {
+  if (!w2gApiAvailable()) {
+    /* API ainda não chegou: espera sondando YT.Player (o callback pode ter
+       se perdido) e reinjeta o script poucas vezes; sem capa infinita —
+       depois disso mostra diagnóstico + saída pro YouTube */
+    if (w2gApiRetries < 10) {
       w2gApiRetries++;
-      const sc = document.createElement("script");
-      sc.src = "https://www.youtube.com/iframe_api";
-      document.head.appendChild(sc);
-      setTimeout(ensureW2gPlayer, 1500);
+      if (w2gApiRetries === 3 || w2gApiRetries === 7) {
+        const sc = document.createElement("script");
+        sc.src = "https://www.youtube.com/iframe_api";
+        document.head.appendChild(sc);
+      }
+      setTimeout(ensureW2gPlayer, 700);
     } else if (w2gCurrentId) {
       const msg = document.querySelector("#w2gThumb .w2gThumbMsg");
       if (msg) msg.textContent = "Toque pra tentar carregar de novo";
+      w2gDiag("api-nao-carregou");
+      w2gShowFallback(true);
     }
     return;
   }
+  w2gApiReady = true;
   w2gCreating = true;
   w2gPlayer = new YT.Player("w2gPlayer", {
     width: "100%",
     height: "100%",
-    host: "https://www.youtube-nocookie.com",
+    host: w2gHostAlt ? "https://www.youtube.com" : "https://www.youtube-nocookie.com",
     playerVars: { playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin },
     events: {
       onReady: () => {
+        clearTimeout(w2gReadyTimer);
         w2gReady = true;
         w2gCreating = false;
+        w2gDiag("");
+        w2gShowFallback(false);
         w2gApplyPending();
       },
       onStateChange: e => {
@@ -5059,11 +5118,24 @@ function ensureW2gPlayer() {
         if (w2gCurrentId) w2gThumb(w2gCurrentId);
         if (msg) msg.textContent = (e.data === 101 || e.data === 150)
           ? "Este vídeo não permite assistir fora do YouTube. Tenta outro link."
-          : "Não consegui carregar este vídeo. Tenta outro link.";
+          : "Não consegui carregar este vídeo. Toque pra tentar de novo.";
+        w2gDiag("erro-" + e.data);
+        w2gShowFallback(true);
         if (typeof toast === "function") toast("O YouTube não liberou esse vídeo aqui dentro.");
       }
     }
   });
+  /* player criado mas onReady nunca veio (iframe barrado): diagnóstico +
+     fallback, e o próximo toque recria no host alternativo */
+  clearTimeout(w2gReadyTimer);
+  w2gReadyTimer = setTimeout(() => {
+    if (w2gReady || !w2gCurrentId) return;
+    const msg = document.querySelector("#w2gThumb .w2gThumbMsg");
+    if (w2gCurrentId) w2gThumb(w2gCurrentId);
+    if (msg) msg.textContent = "Toque pra tentar carregar de novo";
+    w2gDiag("player-sem-resposta");
+    w2gShowFallback(true);
+  }, 8000);
 }
 window.onYouTubeIframeAPIReady = function() {
   w2gApiReady = true;
@@ -11943,6 +12015,90 @@ if (typeof module !== "undefined" && module.exports) {
     if (window.__mxBootReady) window.__mxBootReady();
   }
   /* sem sessão e sem convite: lobby de sala antigo, com "Entrar com convite" */
+})();
+</script>
+
+
+<!-- ===== W2G com teclado aberto: palco encolhe, nunca some ===== -->
+<style>
+  /* altura cheia estável (sem teclado): o palco normal não depende do
+     visualViewport, que despenca quando o teclado abre */
+  @media (max-width: 700px) and (orientation: portrait) {
+    body.w2g-open:not(.stream) .w2gStage {
+      height: min(84vw, calc(var(--mx-full-h, 100lvh) * 0.47));
+    }
+    body.w2g-open:not(.stream) .w2gStage #w2gPlayer,
+    body.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
+    body.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
+      width: min(100%, calc(var(--mx-full-h, 100lvh) * 0.47 * 16 / 9));
+    }
+    /* teclado aberto: palco vira uma faixa de vídeo de verdade (mínimo
+       garantido), barra de controles some pra sobrar conversa, e o
+       player continua o mesmo elemento — sem pausar nem recarregar */
+    body.mx-kbd.w2g-open:not(.stream) .w2gBar { display: none; }
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage {
+      height: clamp(112px, calc(var(--svh, 100dvh) * 0.32), 190px);
+      min-height: 112px;
+      flex-shrink: 0;
+    }
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gPlayer,
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
+      width: min(100%, calc(clamp(112px, calc(var(--svh, 100dvh) * 0.32), 190px) * 16 / 9));
+      min-height: 112px;
+    }
+    body.mx-kbd.w2g-open:not(.stream) #messages { min-height: 0; }
+  }
+</style>
+<script>
+/* Detecta teclado pela queda do visualViewport e guarda a altura cheia.
+   Só mexe em classe/variável de layout: nunca recria, pausa ou esconde
+   o player, então fechar o teclado devolve o palco como estava. */
+(function () {
+  if (window.__mxKbdW2g) return;
+  window.__mxKbdW2g = true;
+  var fullH = 0;
+  function apply() {
+    var vv = window.visualViewport;
+    var h = vv ? vv.height : window.innerHeight;
+    if (h > fullH) fullH = h;
+    /* giro de tela: altura cheia muda de verdade */
+    if (Math.abs(window.innerWidth - (apply._w || 0)) > 120) { fullH = h; apply._w = window.innerWidth; }
+    document.documentElement.style.setProperty("--mx-full-h", fullH + "px");
+    var kbd = fullH > 0 && h < fullH * 0.78;
+    document.body.classList.toggle("mx-kbd", kbd);
+  }
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", apply);
+  window.addEventListener("resize", apply);
+  window.addEventListener("orientationchange", function () { setTimeout(apply, 250); });
+  apply();
+})();
+</script>
+
+<!-- ===== Selo de versão no cantinho (mx-version N -> 1.Nv) ===== -->
+<style>
+  #mxVersionBadge {
+    position: fixed; right: 8px; bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    z-index: 6; pointer-events: none;
+    font-size: 10px; font-weight: 600; letter-spacing: .04em;
+    color: rgba(255,255,255,.45); background: rgba(11,11,15,.35);
+    padding: 2px 7px; border-radius: 999px;
+  }
+  body.mx-kbd #mxVersionBadge { display: none; }
+</style>
+<script>
+/* Número visível pra saber se atualizou: lê o mx-version do head e mostra
+   1.Nv (mx 5 -> 1.5v). Versão nova = subir mx-version + cache do SW;
+   o selo acompanha sozinho. */
+(function () {
+  if (document.getElementById("mxVersionBadge")) return;
+  var m = document.querySelector('meta[name="mx-version"]');
+  var n = m && m.getAttribute("content");
+  if (!n) return;
+  var b = document.createElement("div");
+  b.id = "mxVersionBadge";
+  b.textContent = "1." + n + "v";
+  document.body.appendChild(b);
 })();
 </script>
 
