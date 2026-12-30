@@ -4,6 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MessageX</title>
+<meta name="theme-color" content="#1b242d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MessageX">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="64x64" href="https://messagex-contas.rukasuu.workers.dev/icons/favicon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="https://messagex-contas.rukasuu.workers.dev/icons/apple-touch-icon.png">
+
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script async src="https://www.instagram.com/embed.js"></script>
@@ -1311,6 +1320,31 @@ h1,h2,h3,button:not(#messages *),label:not(#messages *),#peerName,#emptyPeerName
   <button class="fs-menu-btn" id="fsActHide">◌ Ocultar todos</button>
   <button class="fs-menu-btn danger" id="fsActDelete">↶ Cancelar envio</button>
 </div>
+<script>
+/* Modo conta: guarda a sessão da sala antiga e impede o PeerJS de subir
+   antes da camada de fusão (fim do arquivo) assumir o transporte. */
+(function () {
+  try {
+    var q = new URLSearchParams(location.search);
+    var convite = q.get("convite");
+    var sess = localStorage.getItem("mxacc-session");
+    if (convite) sessionStorage.removeItem("mxacc-fallback");
+    var fallback = sessionStorage.getItem("mxacc-fallback") === "1" && !convite;
+    if ((sess || convite) && !fallback) {
+      window.__mxAccIntent = true;
+      var room = localStorage.getItem("conversa-session-v1");
+      if (room && !localStorage.getItem("mxacc-stashed-room"))
+        localStorage.setItem("mxacc-stashed-room", room);
+      localStorage.removeItem("conversa-session-v1");
+      if (q.has("sala")) {
+        q.delete("sala");
+        history.replaceState(null, "", location.pathname +
+          (q.toString() ? "?" + q.toString() : "") + location.hash);
+      }
+    }
+  } catch (e) {}
+})();
+</script>
 <script>
 /* navegadores/webviews antigos podem não ter IntersectionObserver: evita que o script inteiro pare */
 if (!("IntersectionObserver" in window)) {
@@ -9946,5 +9980,1640 @@ if (typeof module !== "undefined" && module.exports) {
   };
 })();
 </script>
+<!-- ===== FUSÃO CONTA: contas + push + chamadas dentro do MessageX =====
+     Camada aditiva no fim do index: reaproveita lobby, lista, header, ticks,
+     histórico local (IndexedDB) e o transporte send()/handleData() do app.
+     No modo conta, `conn` vira um adaptador que roteia cada payload do app
+     como envelope pro backend; o PeerJS não inicia. Sem conta, nada muda. -->
+<style>
+  #lobbyBox [data-page="convite"], #lobbyBox [data-page="conta"] { display: flex; flex-direction: column; gap: 12px; }
+  #lobbyBox [data-page="convite"][hidden], #lobbyBox [data-page="conta"][hidden] { display: none !important; }
+  .mxLbText { color: #c7d2db; font-size: 15px; line-height: 1.45; margin: 0; }
+  .mxLbText b { color: #fff; }
+  .mxLbSmall { color: #8a9aa8; font-size: 13px; line-height: 1.4; margin: 0; }
+  .mxLbErr { color: #ff8a8a; font-size: 14px; margin: 0; }
+  .mxLbErr:empty { display: none; }
+  #lobbyBox .mxPrimary { background: #3797f0 !important; color: #fff !important; border-radius: 14px !important;
+    padding: 13px !important; font-weight: 600; text-align: center !important; justify-content: center !important; }
+  #lobbyBox .mxPrimary::after { content: none !important; }
+  #lobbyBox .mxGhost { background: none !important; color: #8a9aa8 !important; text-align: center !important;
+    justify-content: center !important; font-size: 14px !important; }
+  #lobbyBox .mxGhost::after { content: none !important; }
+  .mxSpin { width: 34px; height: 34px; margin: 10px auto 2px; border-radius: 50%;
+    border: 3px solid #2a3742; border-top-color: #3797f0; animation: mxSpin 0.9s linear infinite; }
+  @keyframes mxSpin { to { transform: rotate(360deg); } }
+  .mxNote { font-size: 12px; color: #ff8a8a; margin: 2px 6px 0 0; align-self: flex-end; }
+  .waItem { position: relative; }
+  .mxDot { position: absolute; left: 56px; top: 51px; width: 13px; height: 13px; border-radius: 50%;
+    background: #31c453; border: 2.5px solid #1b242d; pointer-events: none; }
+  header.dm .mxCallBtn[hidden] { display: none !important; }
+  #mxPushBar { display: none; align-items: center; gap: 10px; margin: 0 10px 8px; padding: 10px 12px;
+    background: rgba(42,55,66,.92); border: 1px solid #33424e; border-radius: 16px; color: #e2e8f0; font-size: 13.5px; }
+  #mxPushBar.open { display: flex; }
+  #mxPushBar span { flex: 1; line-height: 1.35; }
+  #mxPushBar .mxPushGo { background: #3797f0; color: #fff; border: 0; border-radius: 999px;
+    padding: 8px 14px; font-weight: 600; font-size: 13.5px; flex-shrink: 0; }
+  #mxPushBar .mxPushX { background: none; border: 0; color: #8a9aa8; font-size: 16px; padding: 4px; flex-shrink: 0; }
+  #mxSheet { display: none; position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.7);
+    align-items: flex-end; justify-content: center; }
+  #mxSheet.open { display: flex; }
+  #mxSheetBox { width: 100%; max-width: 520px; max-height: 86dvh; overflow-y: auto; background: #1b242d;
+    border-top: 1px solid #2a3742; border-radius: 24px 24px 0 0;
+    padding: 20px 22px calc(20px + env(safe-area-inset-bottom, 0px)); color: #fff; }
+  #mxSheetBox h3 { margin: 0 0 4px; font-size: 19px; }
+  #mxSheetBox .mxSheetSub { color: #8a9aa8; font-size: 13.5px; margin: 0 0 14px; line-height: 1.4; }
+  .mxDev { display: flex; align-items: center; gap: 12px; padding: 13px 2px; border-bottom: 1px solid #2a3742; }
+  .mxDevBody { flex: 1; min-width: 0; }
+  .mxDevBody b { display: block; font-size: 15.5px; font-weight: 600; }
+  .mxDevBody small { color: #8a9aa8; font-size: 12.5px; }
+  .mxDev .mxThis { color: #3797f0; font-size: 12.5px; font-weight: 700; }
+  .mxDev button { background: none; border: 1px solid #33424e; color: #ff8a8a; border-radius: 999px;
+    padding: 7px 13px; font-size: 13px; flex-shrink: 0; }
+  #mxSheetBox .mxSheetBtn { width: 100%; margin-top: 16px; padding: 13px; border-radius: 14px; border: 0;
+    background: #2a3742; color: #fff; font-size: 15px; font-weight: 600; }
+  #mxSheetBox .mxSheetBtn.danger { background: none; color: #ff6b6b; }
+  /* chamada */
+  #mxCall { display: none; position: fixed; inset: 0; z-index: 40; background: #0b0b0f; color: #fff;
+    flex-direction: column; overflow: hidden; }
+  #mxCall.open { display: flex; }
+  #mxCallRemote { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #0b0b0f; }
+  #mxCallShade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(11,11,15,.55), transparent 30%, transparent 62%, rgba(11,11,15,.75)); pointer-events: none; }
+  #mxCallLocal { position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: 14px; width: 104px;
+    aspect-ratio: 3/4; object-fit: cover; border-radius: 16px; border: 1px solid rgba(255,255,255,.25);
+    background: #232f3a; transform: scaleX(-1); }
+  #mxCallLocal[hidden] { display: none; }
+  #mxCallHead { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center;
+    gap: 8px; padding: calc(38px + env(safe-area-inset-top, 0px)) 20px 0; text-align: center; }
+  #mxCallAv { width: 104px; height: 104px; border-radius: 50%; object-fit: cover; background: #232f3a; }
+  #mxCallName { font-size: 25px; font-weight: 700; }
+  #mxCallStatus { color: #c7d2db; font-size: 15px; min-height: 20px; }
+  #mxCallCtrls { position: relative; z-index: 2; margin-top: auto; display: flex; justify-content: center;
+    align-items: center; gap: 22px; padding: 0 20px calc(34px + env(safe-area-inset-bottom, 0px)); }
+  .mxCallCtl { width: 58px; height: 58px; border-radius: 50%; border: 0; display: grid; place-items: center;
+    background: rgba(42,55,66,.92); color: #fff; }
+  .mxCallCtl.off { background: #fff; color: #1b242d; }
+  .mxCallCtl.end { background: #e02424; width: 66px; height: 66px; }
+  .mxCallCtl.accept { background: #31c453; width: 66px; height: 66px; }
+  .mxCallCtl[hidden] { display: none !important; }
+</style>
+<script>
+(function () {
+  "use strict";
+  if (window.__mxAccountFusion) return;
+  window.__mxAccountFusion = true;
+
+  /* ================= base ================= */
+  var BACKEND = (location.hostname === "messagex-contas.rukasuu.workers.dev")
+    ? location.origin
+    : "https://messagex-contas.rukasuu.workers.dev";
+  try { /* só pra testar com backend local; em produção não existe essa chave */
+    if ((location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
+        localStorage.getItem("mxacc-backend")) BACKEND = localStorage.getItem("mxacc-backend");
+  } catch (e) {}
+  var SESSION_KEY = "mxacc-session";
+  var OFFLINE_MEDIA_MAX = 8 * 1024 * 1024;      /* teto de mídia com o outro offline */
+  var PENDING_MAX = 24 * 1024 * 1024;           /* teto da fila local de envelopes */
+  var PART_CHARS = 180000;                      /* fatia payload grande (< limite do envelope) */
+
+  var session = null;
+  try { session = JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e) {}
+  var conviteParam = "";
+  try { conviteParam = new URLSearchParams(location.search).get("convite") || ""; } catch (e) {}
+  var fallbackRoom = false;
+  try { fallbackRoom = sessionStorage.getItem("mxacc-fallback") === "1" && !conviteParam; } catch (e) {}
+  var accountIntent = !!(window.__mxAccIntent || ((session || conviteParam) && !fallbackRoom));
+
+  var me = null, contact = null, ready = false;
+  var ws = null, wsOpen = false, wsTries = 0, wsTimer = null, wsClosedByUs = false;
+  var typingUntil = 0, typingTimer = null;
+  var pending = new Map();          /* clientId -> frame aguardando env-sent */
+  var pendingBytes = 0;
+  var envelopeToPayload = new Map();
+  var partsBuffer = new Map();      /* id da fatia -> {total, parts[], fromMe, ts} */
+  var blockedMedia = new Set();
+  var stackBytes = new Map();
+  var replaying = false, replayReceiptIds = [];
+  var receiptBuf = { read: [], unread: [], timer: null };
+  var bgFrameBuf = { value: null, timer: null, lastSent: 0 };
+  var profileSyncTimer = null;
+  var historyLoaded = false, catchUpAt = 0;
+
+  function $(id) { return document.getElementById(id); }
+  function nowMs() { return Date.now(); }
+  function hashStr(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+  function fmtHHMM(ts) {
+    return new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+  function deviceLabel() {
+    var ua = navigator.userAgent || "";
+    var os = /Android/i.test(ua) ? "Android" : /iPhone|iPad|iPod/i.test(ua) ? "iPhone"
+      : /Windows/i.test(ua) ? "Windows" : /Mac/i.test(ua) ? "Mac" : "Aparelho";
+    var br = /Edg\//i.test(ua) ? "Edge" : /Chrome|CriOS/i.test(ua) ? "Chrome"
+      : /Firefox|FxiOS/i.test(ua) ? "Firefox" : /Safari/i.test(ua) ? "Safari" : "navegador";
+    return os + " · " + br;
+  }
+  function inAppWebView() {
+    return /Instagram|FBAN|FBAV|FB_IAB|Line\/|Twitter|Snapchat/i.test(navigator.userAgent || "");
+  }
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { "content-type": "application/json" };
+    if (session && session.deviceToken) headers.authorization = "Bearer " + session.deviceToken;
+    return fetch(BACKEND + path, {
+      method: opts.method || "GET",
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    }).then(function (res) {
+      return res.text().then(function (txt) {
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (e) {}
+        if (!res.ok) {
+          var err = new Error((data && (data.message || data.error)) || ("Erro " + res.status));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+  function saveSession() {
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch (e) {}
+  }
+  function clearAccountSession() {
+    session = null;
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+  }
+  function restoreStashedRoom() {
+    try {
+      var room = localStorage.getItem("mxacc-stashed-room");
+      if (room && !localStorage.getItem("conversa-session-v1"))
+        localStorage.setItem("conversa-session-v1", room);
+      localStorage.removeItem("mxacc-stashed-room");
+      sessionStorage.removeItem("mxacc-fallback");
+    } catch (e) {}
+  }
+
+  /* ================= classificação de payloads =================
+     history: fica no servidor e volta no replay ao logar (conversa de verdade).
+     queue: entrega quando o outro voltar e sai da fila (mídia em pedaços).
+     ephemeral: só ao vivo (digitando, sincronia, sinalização).
+     receipt vai como history de propósito: o "visto" sincroniza entre
+     aparelhos e sobrevive a offline (replay é idempotente nos ticks). */
+  var HISTORY_TYPES = new Set(["chat", "react", "unreact", "edit", "delete", "sys",
+    "ai-reply", "reel", "music", "drive", "fsticker-add", "fsticker-move", "fsticker-del",
+    "layout", "bg", "move", "reset", "receipt", "ai-memory", "media-queue", "media-help"]);
+  var QUEUE_TYPES = new Set(["media-start", "media-chunk", "media-end",
+    "stack-start", "stack-photo-start", "stack-photo-chunk", "stack-photo-end", "stack-end",
+    "call-offer"]); /* offer em queue + push: toca ao abrir; velho (>45s) é ignorado */
+  function modeOf(type) {
+    if (HISTORY_TYPES.has(type)) return "history";
+    if (QUEUE_TYPES.has(type)) return "queue";
+    return "ephemeral"; /* typing, fx, w2g-*, ai-request/status, profile, call-*, desconhecidos */
+  }
+  function pushPreview(p) {
+    var title = (typeof myName !== "undefined" && myName) || "MessageX";
+    var body = null;
+    if (p.type === "chat") body = p.spoiler ? "Mensagem secreta 🙈" : String(p.text || "").slice(0, 120);
+    else if (p.type === "ai-reply") body = "N.Y.X.: " + String(p.text || "").slice(0, 110);
+    else if (p.type === "media-start") {
+      if (p.kind === "image") body = p.spoiler ? "📷 Foto secreta" : "📷 Foto";
+      else if (p.kind === "video") body = p.spoiler ? "🎬 Vídeo secreto" : "🎬 Vídeo";
+      else if (p.kind === "audio") body = "🎤 Áudio";
+      else if (p.kind === "sticker" || p.kind === "vsticker") body = "Figurinha";
+    }
+    else if (p.type === "stack-start") body = "📷 " + (p.count || "") + " fotos";
+    else if (p.type === "reel") body = "🎬 Reel";
+    else if (p.type === "music") body = "🎵 Música";
+    else if (p.type === "drive") body = "📁 Arquivo do Drive";
+    else if (p.type === "call-offer") body = p.video ? "📹 Chamada de vídeo" : "📞 Chamada de voz";
+    return body ? { title: title, body: body } : null;
+  }
+
+  /* ================= fila local de envelopes =================
+     O que ainda não foi confirmado pelo servidor (env-sent) fica guardado
+     no mesmo IndexedDB das mensagens e é reenviado com o mesmo clientId
+     ao reconectar/reabrir — o backend deduplica pelo clientId. */
+  var persistTimer = null;
+  function persistPending() {
+    if (!ready || typeof gravar !== "function") return;
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(function () {
+      try {
+        gravar({ id: "__mxacc-pending:" + roomCode, sala: "__mxacc",
+                 fila: Array.from(pending.values()), ts: nowMs() });
+      } catch (e) {}
+    }, 300);
+  }
+  function frameBytes(frame) {
+    try { return JSON.stringify(frame).length; } catch (e) { return 0; }
+  }
+  function queueFrame(frame) {
+    var bytes = frameBytes(frame);
+    if (pending.has(frame.clientId)) pendingBytes -= frameBytes(pending.get(frame.clientId));
+    pending.set(frame.clientId, frame);
+    pendingBytes += bytes;
+    persistPending();
+    flushPending();
+  }
+  var sentOnThisSocket = new Set();
+  function flushPending() {
+    if (!wsOpen || !ws) return;
+    pending.forEach(function (frame) {
+      if (sentOnThisSocket.has(frame.clientId)) return; /* já foi nesta conexão */
+      sentOnThisSocket.add(frame.clientId);
+      try { ws.send(JSON.stringify(frame)); } catch (e) { sentOnThisSocket.delete(frame.clientId); }
+    });
+  }
+  function ackPending(clientId) {
+    sentOnThisSocket.delete(clientId);
+    if (!clientId || !pending.has(clientId)) return;
+    pendingBytes -= frameBytes(pending.get(clientId));
+    pending.delete(clientId);
+    persistPending();
+  }
+  function loadPending() {
+    if (typeof lerTodas !== "function") return Promise.resolve();
+    return lerTodas().then(function (all) {
+      var rec = all.find(function (m) { return m.id === "__mxacc-pending:" + roomCode; });
+      if (rec && Array.isArray(rec.fila)) {
+        rec.fila.forEach(function (frame) {
+          if (frame && frame.clientId && contact && frame.to === contact.id && !pending.has(frame.clientId)) {
+            pending.set(frame.clientId, frame);
+            pendingBytes += frameBytes(frame);
+          }
+        });
+      }
+      /* fila antiga do app (__fila:<sala>) entra pelo mesmo caminho */
+      var fila = all.find(function (m) { return m.id === "__fila:" + roomCode; });
+      if (fila && Array.isArray(fila.fila) && fila.fila.length) {
+        fila.fila.forEach(function (payload) { routeOutgoing(payload); });
+        if (typeof remover === "function") remover("__fila:" + roomCode);
+      }
+      flushPending();
+    }).catch(function () {});
+  }
+
+  /* ================= transporte: conn falso ================= */
+  var fakePeer = { open: true, destroyed: false, disconnected: false,
+    reconnect: function () {}, destroy: function () {}, on: function () {} };
+  var adapter = {
+    open: true, _mxAccount: true, peerConnection: { iceConnectionState: "connected" },
+    send: function (payload) { routeOutgoing(payload); },
+    close: function () {}, on: function () {}
+  };
+
+  function sendEnvelope(payload, mode, push) {
+    if (!contact) { /* login ainda carregando: guarda e manda quando souber quem é */
+      earlyPayloads.push(payload);
+      return;
+    }
+    var frame = { type: "env", to: contact.id, payload: payload,
+      clientId: "mx-" + nowMs().toString(36) + "-" + Math.random().toString(36).slice(2, 10),
+      mode: mode, push: push || null };
+    if (mode === "ephemeral") {
+      if (wsOpen && ws) { try { ws.send(JSON.stringify(frame)); } catch (e) {} }
+      return; /* ao vivo ou nada: não enfileira */
+    }
+    queueFrame(frame);
+  }
+  var earlyPayloads = [];
+
+  function routeOutgoing(payload) {
+    if (!payload || !payload.type) return;
+    if (payload.type === "ping" || payload.type === "pong" || payload.type === "full") return;
+    try { if (payload.id && typeof privateIds !== "undefined" && privateIds.has(payload.id)) return; } catch (e) {}
+
+    if (payload.type === "profile") scheduleProfileSync();
+    if (payload.type === "receipt") return routeReceipt(payload);
+    if (payload.type === "bgframe") return routeBgFrame(payload);
+    if (mediaBlocked(payload)) return;
+
+    var mode = modeOf(payload.type);
+    var push = pushPreview(payload);
+    var json = "";
+    try { json = JSON.stringify(payload); } catch (e) { return; }
+    if (json.length <= PART_CHARS) return sendEnvelope(payload, mode, push);
+
+    /* payload grande (figurinha flutuante, foto de perfil, texto gigante):
+       fatia em partes que o outro lado remonta antes do handleData */
+    var partId = "mxpart-" + nowMs().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+    var total = Math.ceil(json.length / PART_CHARS);
+    for (var i = 0; i < total; i++) {
+      sendEnvelope({ type: "mx-part", id: partId, index: i, total: total,
+        data: json.slice(i * PART_CHARS, (i + 1) * PART_CHARS) },
+        mode, i === 0 ? push : null);
+    }
+  }
+
+  /* recibos agrupados: um envelope só, e nada durante o replay do histórico */
+  function routeReceipt(payload) {
+    var ids = (payload.ids || []).map(String);
+    if (replaying) { replayReceiptIds.push.apply(replayReceiptIds, ids); return; }
+    (payload.read ? receiptBuf.read : receiptBuf.unread).push.apply(
+      payload.read ? receiptBuf.read : receiptBuf.unread, ids);
+    clearTimeout(receiptBuf.timer);
+    receiptBuf.timer = setTimeout(flushReceipts, 600);
+  }
+  function flushReceipts() {
+    ["read", "unread"].forEach(function (k) {
+      var ids = Array.from(new Set(receiptBuf[k]));
+      receiptBuf[k] = [];
+      if (ids.length) sendEnvelope({ type: "receipt", ids: ids, read: k === "read" }, "history", null);
+    });
+  }
+
+  /* fundo: ao vivo enquanto arrasta + uma cópia persistente quando para */
+  function routeBgFrame(payload) {
+    bgFrameBuf.value = payload;
+    var t = nowMs();
+    if (t - bgFrameBuf.lastSent > 150) {
+      bgFrameBuf.lastSent = t;
+      sendEnvelope(payload, "ephemeral", null);
+    }
+    clearTimeout(bgFrameBuf.timer);
+    bgFrameBuf.timer = setTimeout(function () {
+      if (bgFrameBuf.value) sendEnvelope(bgFrameBuf.value, "history", null);
+    }, 1500);
+  }
+
+  /* mídia com o outro offline: enfileira até o teto; acima, avisa na hora
+     em vez de fingir que foi (online segue o limite normal do app) */
+  function mediaBlocked(payload) {
+    var t = payload.type;
+    if (t === "media-start" && payload.kind !== "bgimg") {
+      var est = (payload.total || 0) * 50000;
+      if (contact && !contact.online && est > OFFLINE_MEDIA_MAX * 1.37) {
+        blockedMedia.add(payload.id);
+        noteBlocked(payload.id, "Não enviado: arquivo grande demais pra fila offline (máx. 8 MB). Espera a outra pessoa ficar online.");
+        return true;
+      }
+      if (pendingBytes + est > PENDING_MAX) {
+        blockedMedia.add(payload.id);
+        noteBlocked(payload.id, "Não enviado: a fila de espera já está cheia. Espera a outra pessoa voltar.");
+        return true;
+      }
+    }
+    if (t === "stack-start") stackBytes.set(payload.id, 0);
+    if (t === "stack-photo-start") {
+      var acc = (stackBytes.get(payload.id) || 0) + (payload.total || 0) * 50000;
+      stackBytes.set(payload.id, acc);
+      if (contact && !contact.online && acc > OFFLINE_MEDIA_MAX * 1.37 && !blockedMedia.has(payload.id)) {
+        blockedMedia.add(payload.id);
+        noteBlocked(payload.id, "Não enviado: fotos demais pra fila offline (máx. 8 MB no total). Espera a outra pessoa ficar online.");
+      }
+    }
+    if ((t.indexOf("media-") === 0 || t.indexOf("stack-") === 0) && blockedMedia.has(payload.id)) {
+      if (t === "media-end" || t === "stack-end") { blockedMedia.delete(payload.id); stackBytes.delete(payload.id); }
+      return true;
+    }
+    return false;
+  }
+  function noteBlocked(id, text) {
+    toast(text);
+    setTimeout(function () {
+      var wrap = messagesEl.querySelector('[data-id="' + CSS.escape(String(id)) + '"]');
+      if (wrap && !wrap.querySelector(".mxNote")) {
+        var n = document.createElement("div");
+        n.className = "mxNote";
+        n.textContent = text;
+        wrap.appendChild(n);
+      }
+    }, 60);
+  }
+
+  /* ================= presença / header / lista ================= */
+  function presenceText() {
+    if (nowMs() < typingUntil) return "digitando...";
+    if (!contact) return "";
+    if (contact.online) return "Online agora";
+    if (contact.lastSeenAt) {
+      var d = new Date(contact.lastSeenAt), hoje = new Date();
+      var mesmoDia = d.toDateString() === hoje.toDateString();
+      return "visto por último " + (mesmoDia ? "às " + fmtHHMM(contact.lastSeenAt)
+        : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) + " às " + fmtHHMM(contact.lastSeenAt));
+    }
+    return "Offline";
+  }
+  function applyPresence() {
+    if (!ready) return;
+    if (typeof currentChatKey !== "undefined" && currentChatKey === "room") {
+      var sub = $("peerSub");
+      if (sub) sub.textContent = presenceText();
+    }
+    var list = $("chatList");
+    if (list && list.classList.contains("open") && typeof renderChatList === "function") renderChatList();
+  }
+  function updateBadge() {
+    try {
+      if (!("setAppBadge" in navigator)) return;
+      var n = messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]:not(.me):not(.ia):not([data-seen])').length;
+      if (n > 0) navigator.setAppBadge(n); else if (navigator.clearAppBadge) navigator.clearAppBadge();
+    } catch (e) {}
+  }
+  function installUiWraps() {
+    var _setHeader = setHeader;
+    setHeader = function (name, avatar, sub) {
+      if (ready && contact && typeof currentChatKey !== "undefined" && currentChatKey === "room" &&
+          (name === peerLabel || (typeof peerAlias !== "undefined" && peerAlias && name === peerAlias)))
+        sub = presenceText();
+      return _setHeader(name, avatar, sub);
+    };
+    var _openChat = openChat;
+    openChat = function (key) {
+      var r = _openChat(key);
+      if (ready) {
+        toggleCallButtons(key === "room");
+        if (key === "room") applyPresence();
+        sendFocus();
+        updateBadge();
+      }
+      return r;
+    };
+    var _renderChatList = renderChatList;
+    renderChatList = function () {
+      var r = _renderChatList();
+      if (ready && contact) {
+        var item = document.querySelector('#clItems [data-chat="room"]');
+        if (item) {
+          var sub = item.querySelector(".waSub");
+          if (sub && /^(Conectado|Código:)/.test(sub.textContent)) sub.textContent = presenceText();
+          if (contact.online && !item.querySelector(".mxDot")) {
+            var dot = document.createElement("span");
+            dot.className = "mxDot";
+            item.appendChild(dot);
+          }
+        }
+      }
+      updateBadge();
+      return r;
+    };
+    var _openChatList = openChatList, _closeChatList = closeChatList;
+    openChatList = function () { var r = _openChatList(); if (ready) sendFocus(); return r; };
+    closeChatList = function () { var r = _closeChatList(); if (ready) sendFocus(); return r; };
+    /* PeerJS não inicia no modo conta, nem pela resiliência de sessão */
+    ["startHost", "startGuest", "openHostPeer", "openGuestPeer", "connectToHost"].forEach(function (fn) {
+      var orig = window[fn];
+      if (typeof orig !== "function") return;
+      window[fn] = function () {
+        if (accountIntent) return;
+        return orig.apply(this, arguments);
+      };
+    });
+  }
+
+  /* ================= recebimento ================= */
+  var mediaStarted = new Map(), mediaHeld = new Map();
+  function receivePayload(payload, fromMe) {
+    if (!payload || !payload.type) return;
+    if (payload.type === "mx-part") return receivePart(payload, fromMe);
+    /* pedaço de mídia que chegou antes do start (fila fora de ordem):
+       segura e entrega pro app quando o start aparecer */
+    if (payload.type === "media-start" || payload.type === "stack-start") {
+      mediaStarted.set(payload.id, nowMs());
+      handleData(payload);
+      var held = mediaHeld.get(payload.id) || [];
+      mediaHeld.delete(payload.id);
+      held.forEach(function (h) { receivePayload(h, fromMe); });
+      return;
+    }
+    if (/^(media-chunk|media-end|stack-photo-start|stack-photo-chunk|stack-photo-end|stack-end)$/.test(payload.type) &&
+        !mediaStarted.has(payload.id)) {
+      var arr = mediaHeld.get(payload.id) || [];
+      arr.push(payload);
+      mediaHeld.set(payload.id, arr);
+      setTimeout(function () {
+        var rest = mediaHeld.get(payload.id);
+        if (rest && rest.length && !mediaStarted.has(payload.id)) {
+          mediaHeld.delete(payload.id);
+          rest.forEach(function (h) { handleData(h); });
+        }
+      }, 5000);
+      return;
+    }
+    if (payload.type === "media-end" || payload.type === "stack-end") mediaStarted.delete(payload.id);
+    if (payload.type.indexOf("call-") === 0) { if (!fromMe) onCallSignal(payload); return; }
+    if (payload.type === "react") {
+      /* o app não deduplica chip: replay de reação antiga não pode duplicar */
+      var wrap = messagesEl.querySelector('[data-id="' + CSS.escape(String(payload.id)) + '"]');
+      if (wrap && [...wrap.querySelectorAll(".react-chip")].some(function (c) {
+        return c.dataset.by === String(payload.by || "") && c.textContent === payload.emoji;
+      })) return;
+    }
+    if (payload.type === "typing") {
+      typingUntil = nowMs() + 2600;
+      applyPresence();
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(applyPresence, 2700);
+      /* segue pro handleData: os pontinhos de digitando são do app */
+    }
+    if (fromMe) return renderOwn(payload);
+    handleData(payload);
+    if (payload.type === "profile") applyPresence();
+  }
+  function receivePart(payload, fromMe) {
+    var buf = partsBuffer.get(payload.id);
+    if (!buf) {
+      buf = { total: payload.total, parts: new Array(payload.total), got: 0, fromMe: fromMe, at: nowMs() };
+      partsBuffer.set(payload.id, buf);
+    }
+    if (buf.parts[payload.index] == null) buf.got++;
+    buf.parts[payload.index] = payload.data;
+    if (buf.got < buf.total) return;
+    partsBuffer.delete(payload.id);
+    try { receivePayload(JSON.parse(buf.parts.join("")), buf.fromMe); } catch (e) {}
+  }
+  /* minhas mensagens vindas do histórico (outro aparelho): desenha como minhas */
+  function renderOwn(p) {
+    if (p.id && typeof seenIds !== "undefined" && seenIds.has(p.id) &&
+        ["chat", "ai-reply", "reel", "music", "drive", "sys"].indexOf(p.type) >= 0) return;
+    switch (p.type) {
+      case "chat":
+        seenIds.add(p.id);
+        addText(p.id, myName, myColor, p.text, true, p.reply || null, !!p.spoiler);
+        break;
+      case "ai-reply":
+        seenIds.add(p.id);
+        appendAiMessage(p.id, p.prompt || "", p.text, true, p.reply || null);
+        break;
+      case "reel": seenIds.add(p.id); addReel(p.id, p.name || myName, p.color || myColor, p.url, true); break;
+      case "music": seenIds.add(p.id); addMusic(p.id, p.name || myName, p.color || myColor, p.kind, p.sid, true); break;
+      case "drive": seenIds.add(p.id); addDrive(p.id, p.name || myName, p.color || myColor, p.fileId, true); break;
+      case "sys": if (p.id) seenIds.add(p.id); addSys(p.text); break;
+      case "receipt": case "react": case "unreact": case "edit": case "delete":
+      case "layout": case "bg": case "bgframe": case "move": case "reset":
+      case "fsticker-add": case "fsticker-move": case "fsticker-del":
+      case "ai-memory": case "media-queue": case "media-help":
+        handleData(p); break;
+      default: break; /* efêmero meu não se redesenha */
+    }
+  }
+  function alreadyLocal(payload) {
+    if (!payload || !payload.id) return false;
+    if (typeof salvas !== "undefined" && salvas.has(String(payload.id))) return true;
+    return !!messagesEl.querySelector('[data-id="' + CSS.escape(String(payload.id)) + '"]');
+  }
+  function patchTs(payload, createdAt) {
+    if (!payload || !payload.id || !createdAt) return;
+    var ts = typeof createdAt === "number" ? createdAt : Date.parse(createdAt);
+    if (!ts) return;
+    try {
+      var m = salvas.get(String(payload.id));
+      if (m && Math.abs((m.ts || 0) - ts) > 60000) { m.ts = ts; gravar(m); }
+    } catch (e) {}
+    setTimeout(function () {
+      var wrap = messagesEl.querySelector('[data-id="' + CSS.escape(String(payload.id)) + '"]');
+      var meta = wrap && wrap.querySelector(".meta");
+      if (meta && meta.firstChild) meta.firstChild.textContent = fmtHHMM(ts);
+    }, 80);
+  }
+  function sortRoomMessages() {
+    var msgs = Array.from(messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]'));
+    if (msgs.length < 2) return;
+    msgs.sort(function (a, b) {
+      var ma = salvas.get(a.dataset.id), mb = salvas.get(b.dataset.id);
+      return ((ma && ma.ts) || 0) - ((mb && mb.ts) || 0);
+    });
+    msgs.forEach(function (el) { messagesEl.appendChild(el); });
+  }
+
+  /* histórico do servidor: replay só do que não está neste aparelho,
+     sem som/toast de mensagem velha e sem enxurrada de recibos */
+  function loadHistory() {
+    if (!contact) return Promise.resolve();
+    var collected = [], beforeSeq = null, pages = 0;
+    function page() {
+      var q = "/api/envelopes?with=" + encodeURIComponent(contact.id) + "&limit=200" +
+        (beforeSeq != null ? "&beforeSeq=" + encodeURIComponent(beforeSeq) : "");
+      return api(q).then(function (data) {
+        var envs = (data && data.envelopes) || [];
+        collected = envs.concat(collected);
+        beforeSeq = data && data.nextBeforeSeq;
+        pages++;
+        if (beforeSeq != null && envs.length && pages < 5) return page();
+      });
+    }
+    return page().then(function () {
+      collected.sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+      replaying = true;
+      replayReceiptIds = [];
+      var toastEl = $("toast"), toastWas = toastEl ? toastEl.className : "";
+      collected.forEach(function (env) {
+        if (!env || !env.payload) return;
+        var fromMe = me && env.from === me.id;
+        if (!fromMe && env.payload.type !== "mx-part" && alreadyLocal(env.payload)) return;
+        if (fromMe && env.payload.type !== "mx-part" && alreadyLocal(env.payload)) return;
+        try { receivePayload(env.payload, fromMe); } catch (e) {}
+        patchTs(env.payload, env.createdAt);
+      });
+      replaying = false;
+      if (toastEl) toastEl.className = toastWas; /* toast de replay não aparece */
+      var ids = Array.from(new Set(replayReceiptIds));
+      replayReceiptIds = [];
+      if (ids.length) sendEnvelope({ type: "receipt", ids: ids, read: false }, "history", null);
+      sortRoomMessages();
+      if (typeof renderChatList === "function") renderChatList();
+      updateBadge();
+      historyLoaded = true;
+    }).catch(function () { replaying = false; });
+  }
+
+  /* ================= WebSocket ================= */
+  function wsUrl() { return BACKEND.replace(/^http/, "ws") + "/api/ws"; }
+  function connectWs() {
+    if (!session || !session.deviceToken || wsClosedByUs) return;
+    if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+    var sock;
+    try { sock = new WebSocket(wsUrl(), ["messagex", session.deviceToken]); }
+    catch (e) { return scheduleWs(); }
+    ws = sock;
+    sock.onopen = function () {
+      wsOpen = true;
+      wsTries = 0;
+      sendFocus();
+      flushPending();
+      refreshContacts();
+      if (historyLoaded && nowMs() - catchUpAt > 15000) {
+        catchUpAt = nowMs();
+        loadHistory(); /* pegou o que chegou enquanto estava fora */
+      }
+    };
+    sock.onmessage = function (ev) {
+      var msg = null;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      onWsMessage(msg);
+    };
+    sock.onclose = function () {
+      if (ws === sock) { ws = null; wsOpen = false; sentOnThisSocket.clear(); }
+      scheduleWs();
+    };
+    sock.onerror = function () { try { sock.close(); } catch (e) {} };
+  }
+  function scheduleWs() {
+    if (wsClosedByUs || !session) return;
+    clearTimeout(wsTimer);
+    var wait = Math.min(30000, 1000 * Math.pow(2, wsTries++)) + Math.random() * 600;
+    wsTimer = setTimeout(connectWs, wait);
+  }
+  function wsSend(obj) {
+    if (wsOpen && ws) { try { ws.send(JSON.stringify(obj)); } catch (e) {} }
+  }
+  function isFocused() {
+    var list = $("chatList");
+    return !document.hidden && document.hasFocus() &&
+      typeof currentChatKey !== "undefined" && currentChatKey === "room" &&
+      !(list && list.classList.contains("open"));
+  }
+  function sendFocus() { wsSend({ type: "focus", focused: isFocused() }); }
+
+  function onWsMessage(msg) {
+    if (!msg || !msg.type) return;
+    if (msg.type === "env" && msg.envelope) {
+      var env = msg.envelope;
+      wsSend({ type: "ack", messageId: env.id });
+      if (env.payload) {
+        var fromMe = me && env.from === me.id;
+        if (!alreadyLocal(env.payload) || env.payload.type === "mx-part" ||
+            ["react", "unreact", "edit", "delete", "receipt", "fsticker-move", "fsticker-del"].indexOf(env.payload.type) >= 0) {
+          try { receivePayload(env.payload, fromMe); } catch (e) {}
+        }
+        patchTs(env.payload, env.createdAt);
+        updateBadge();
+      }
+    }
+    else if (msg.type === "env-sent" && msg.envelope) {
+      var e2 = msg.envelope;
+      ackPending(e2.clientId);
+      if (e2.id && e2.payload && e2.payload.id) envelopeToPayload.set(String(e2.id), String(e2.payload.id));
+      if (e2.payload && e2.payload.id) markTicks(e2.payload.id, 1);
+    }
+    else if (msg.type === "delivered") {
+      var pid = envelopeToPayload.get(String(msg.messageId)) || msg.messageId;
+      markTicks(pid, 1);
+    }
+    else if (msg.type === "presence") {
+      if (contact && msg.userId === contact.id) {
+        contact.online = !!msg.online;
+        if (msg.lastSeenAt) contact.lastSeenAt = msg.lastSeenAt;
+        applyPresence();
+      }
+    }
+    else if (msg.type === "profile" && msg.user) applyProfileEvent(msg.user);
+    else if (msg.type === "revoked") {
+      toast("Este aparelho foi desconectado da conta.");
+      wsClosedByUs = true;
+      clearAccountSession();
+      restoreStashedRoom();
+      setTimeout(function () { location.reload(); }, 1400);
+    }
+  }
+  function markTicks(payloadId, state) {
+    var wrap = messagesEl.querySelector(':scope > .msg.me[data-id="' + CSS.escape(String(payloadId)) + '"]');
+    if (wrap && typeof setTicks === "function") setTicks(wrap, state);
+  }
+  function refreshContacts() {
+    if (!ready) return;
+    api("/api/contacts").then(function (list) {
+      var c = (Array.isArray(list) ? list : []).find(function (x) { return contact && x.id === contact.id; });
+      if (c) {
+        contact.online = !!c.online;
+        contact.lastSeenAt = c.lastSeenAt || contact.lastSeenAt;
+        if (c.displayName && c.displayName !== peerLabel) { peerLabel = c.displayName; }
+        if (c.avatarUrl !== undefined && c.avatarUrl !== peerAv) peerAv = c.avatarUrl;
+        if (typeof currentChatKey !== "undefined" && currentChatKey === "room")
+          setHeader(peerLabel, peerAv, presenceText());
+        applyPresence();
+      }
+    }).catch(function () {});
+  }
+
+  /* ================= perfil sincronizado ================= */
+  function localProfile() {
+    try { return JSON.parse(localStorage.getItem("conversa-perfil") || "null"); } catch (e) { return null; }
+  }
+  function profileHash(name, avatar) { return hashStr((name || "") + "|" + (avatar || "").length + "|" + (avatar || "").slice(-64)); }
+  function compressAvatar(dataUrl) {
+    if (!dataUrl || dataUrl.length <= 140 * 1024) return Promise.resolve(dataUrl || null);
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        var sizes = [256, 192, 128, 96], i = 0;
+        (function attempt() {
+          var size = sizes[i++];
+          var c = document.createElement("canvas");
+          c.width = c.height = size;
+          var m = Math.min(img.width, img.height);
+          c.getContext("2d").drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, size, size);
+          var out = c.toDataURL("image/jpeg", 0.8);
+          if (out.length <= 140 * 1024 || i >= sizes.length) resolve(out);
+          else attempt();
+        })();
+      };
+      img.onerror = function () { resolve(null); };
+      img.src = dataUrl;
+    });
+  }
+  function syncProfileToServer() {
+    if (!ready || !me) return Promise.resolve();
+    return compressAvatar(myAvatar).then(function (avatar) {
+      var body = { displayName: myName, avatar: avatar || me.avatarUrl || null };
+      return api("/api/profile", { method: "POST", body: body }).then(function (user) {
+        if (user && user.displayName) me = user;
+        try { localStorage.setItem("mxacc-profile-synced", profileHash(myName, myAvatar)); } catch (e) {}
+      });
+    }).catch(function () {});
+  }
+  function scheduleProfileSync() {
+    if (!ready) return;
+    clearTimeout(profileSyncTimer);
+    profileSyncTimer = setTimeout(syncProfileToServer, 800);
+  }
+  function adoptServerProfile() {
+    if (!me) return;
+    if (me.displayName) myName = me.displayName;
+    if (me.avatarUrl !== undefined) myAvatar = me.avatarUrl || myAvatar;
+    try {
+      localStorage.setItem("conversa-perfil", JSON.stringify({ name: myName, avatar: myAvatar }));
+      localStorage.setItem("mxacc-profile-synced", profileHash(myName, myAvatar));
+    } catch (e) {}
+    paintOwnProfile();
+  }
+  function paintOwnProfile() {
+    var nameInput = $("nameLobby");
+    if (nameInput) nameInput.value = myName === "Anônimo" ? "" : myName;
+    var ic = document.querySelector('#waNav [data-nav="Você"] .waIc img.waEu');
+    if (ic && myAvatar) ic.src = myAvatar;
+  }
+  function applyProfileEvent(user) {
+    if (contact && user.id === contact.id) {
+      contact.displayName = user.displayName || contact.displayName;
+      contact.avatarUrl = user.avatarUrl !== undefined ? user.avatarUrl : contact.avatarUrl;
+      peerLabel = contact.displayName;
+      peerAv = contact.avatarUrl;
+      if (typeof currentChatKey !== "undefined" && currentChatKey === "room")
+        setHeader(peerLabel, peerAv, presenceText());
+      var list = $("chatList");
+      if (list && list.classList.contains("open")) renderChatList();
+    } else if (me && user.id === me.id) {
+      me = user;
+      adoptServerProfile();
+    }
+  }
+
+  /* ================= entrada (visual do lobby) ================= */
+  function lobbyPage(name, title) {
+    document.querySelectorAll("#lobbyBox [data-page]").forEach(function (d) {
+      d.hidden = d.dataset.page !== name;
+    });
+    var back = $("lbBack"), close = $("lobbyClose");
+    if (back) back.hidden = name === "home" || name === "conta";
+    if (close) close.style.display = name === "conta" ? "none" : "";
+    if (title && $("lbTitle")) $("lbTitle").textContent = title;
+    var lobby = $("lobby");
+    if (lobby) lobby.style.display = "";
+  }
+  function buildLobbyPages() {
+    var box = $("lobbyBox");
+    if (!box || $("mxPageConvite")) return;
+    var local = localProfile();
+    var nomePrefill = (local && local.name && local.name !== "Anônimo") ? local.name : "";
+
+    var convite = document.createElement("div");
+    convite.dataset.page = "convite";
+    convite.id = "mxPageConvite";
+    convite.hidden = true;
+    convite.innerHTML =
+      '<p class="mxLbText">Você foi convidado pra conversar no <b>MessageX</b>. ' +
+      'Escolhe seu nome e entra — sem senha, a conta fica salva neste aparelho.</p>' +
+      '<input id="mxNome" placeholder="Seu nome" maxlength="30" autocomplete="name">' +
+      '<input id="mxCodigo" placeholder="Código do convite" autocomplete="off" autocapitalize="characters">' +
+      '<p class="mxLbErr" id="mxConviteErr"></p>' +
+      '<button type="button" id="mxEntrar" class="mxPrimary">Entrar</button>' +
+      '<p class="mxLbSmall" id="mxChromeHint"></p>';
+    box.appendChild(convite);
+    $("mxNome").value = nomePrefill;
+    $("mxCodigo").value = conviteParam;
+    $("mxChromeHint").textContent = inAppWebView()
+      ? "Você abriu pelo Instagram: toca nos ⋯ e escolhe “Abrir no Chrome” antes de entrar, senão a conta não fica salva."
+      : "Dica: depois de entrar, cria um atalho do MessageX na tela inicial pra abrir igual aplicativo e receber notificações.";
+    $("mxEntrar").onclick = redeemInvite;
+    $("mxCodigo").addEventListener("keydown", function (e) { if (e.key === "Enter") redeemInvite(); });
+    $("mxNome").addEventListener("keydown", function (e) { if (e.key === "Enter") redeemInvite(); });
+
+    var conta = document.createElement("div");
+    conta.dataset.page = "conta";
+    conta.id = "mxPageConta";
+    conta.hidden = true;
+    conta.innerHTML =
+      '<div class="mxSpin" id="mxContaSpin"></div>' +
+      '<p class="mxLbText" id="mxContaText" style="text-align:center">Entrando na sua conta...</p>' +
+      '<p class="mxLbErr" id="mxContaErr" style="text-align:center"></p>' +
+      '<button type="button" id="mxContaRetry" class="mxPrimary" hidden>Tentar de novo</button>' +
+      '<button type="button" id="mxContaFallback" class="mxGhost" hidden>Usar a sala antiga por enquanto</button>';
+    box.appendChild(conta);
+    $("mxContaRetry").onclick = function () { bootAccount(); };
+    $("mxContaFallback").onclick = function () {
+      try { sessionStorage.setItem("mxacc-fallback", "1"); } catch (e) {}
+      restoreStashedRoom();
+      location.reload();
+    };
+
+    /* opção discreta no lobby antigo */
+    var home = box.querySelector('[data-page="home"]');
+    if (home && !session) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sec";
+      btn.textContent = "Entrar com convite";
+      btn.onclick = function () { lobbyPage("convite", "Entrar com convite"); };
+      home.appendChild(btn);
+    } else if (home && session && fallbackRoom) {
+      var btn2 = document.createElement("button");
+      btn2.type = "button";
+      btn2.className = "sec";
+      btn2.textContent = "Entrar na minha conta";
+      btn2.onclick = function () {
+        try { sessionStorage.removeItem("mxacc-fallback"); } catch (e) {}
+        location.reload();
+      };
+      home.appendChild(btn2);
+    }
+    var back = $("lbBack");
+    if (back) {
+      var prevBack = back.onclick;
+      back.onclick = function (e) {
+        var conviteOpen = !$("mxPageConvite").hidden;
+        if (conviteOpen) { lobbyPage("home", "Nova conversa"); return; }
+        if (prevBack) prevBack.call(this, e);
+      };
+    }
+  }
+  function redeemInvite() {
+    var code = ($("mxCodigo").value || "").trim();
+    var name = ($("mxNome").value || "").trim();
+    var err = $("mxConviteErr");
+    err.textContent = "";
+    if (!name) { err.textContent = "Escolhe um nome pra entrar."; $("mxNome").focus(); return; }
+    if (!code) { err.textContent = "Cola o código do convite."; $("mxCodigo").focus(); return; }
+    var btn = $("mxEntrar");
+    btn.disabled = true;
+    btn.textContent = "Entrando...";
+    api("/api/invites/redeem", { method: "POST",
+      body: { code: code, displayName: name, deviceLabel: deviceLabel() } })
+      .then(function (data) {
+        session = { user: data.user, deviceId: data.deviceId, deviceToken: data.deviceToken };
+        saveSession();
+        /* o nome escolhido vale como perfil local: a sincronização não desfaz */
+        var local = localProfile() || {};
+        try {
+          localStorage.setItem("conversa-perfil",
+            JSON.stringify({ name: name, avatar: local.avatar || null }));
+          sessionStorage.removeItem("mxacc-fallback");
+        } catch (e) {}
+        history.replaceState(null, "", location.pathname + location.hash);
+        location.reload(); /* boot limpo já no modo conta */
+      })
+      .catch(function (e) {
+        btn.disabled = false;
+        btn.textContent = "Entrar";
+        err.textContent = e.status === 404 || e.status === 400 || e.status === 410
+          ? "Esse convite não vale mais (já foi usado ou expirou). Pede um novo."
+          : "Não consegui entrar agora. Confere a internet e tenta de novo.";
+      });
+  }
+  function contaLoading(text, error) {
+    lobbyPage("conta", "MessageX");
+    $("mxContaText").textContent = text;
+    $("mxContaErr").textContent = error || "";
+    $("mxContaSpin").style.display = error ? "none" : "";
+    $("mxContaRetry").hidden = !error;
+    $("mxContaFallback").hidden = !error;
+  }
+
+  /* ================= ligar o modo conta ================= */
+  function setupAccount(meUser, contacts) {
+    me = meUser;
+    contact = (contacts || []).find(function (c) { return c.id !== me.id; }) || null;
+    if (!contact) return false;
+    var ids = [me.id, contact.id].sort().join(":");
+    roomCode = "conta-" + hashStr(ids);   /* estável: histórico local e Nyx por sala seguem */
+    sessionActive = true;
+    isHost = false;
+    peer = fakePeer;
+    conn = adapter;
+    peerLabel = contact.displayName || "Outra pessoa";
+    peerAv = contact.avatarUrl || null;
+    ready = true;
+    session.user = me;
+    session.contactId = contact.id;
+    saveSession();
+
+    /* perfil: mudança local pendente sobe; senão o servidor manda */
+    var local = localProfile();
+    var synced = null;
+    try { synced = localStorage.getItem("mxacc-profile-synced"); } catch (e) {}
+    if (local && local.name && synced && synced !== profileHash(local.name, local.avatar)) {
+      myName = local.name;
+      myAvatar = local.avatar || myAvatar;
+      paintOwnProfile();
+      syncProfileToServer();
+    } else if (local && local.name && !synced && me.displayName && local.name !== me.displayName &&
+               local.name !== "Anônimo") {
+      myName = local.name;
+      myAvatar = local.avatar || myAvatar;
+      paintOwnProfile();
+      syncProfileToServer();
+    } else {
+      adoptServerProfile();
+    }
+
+    var lobby = $("lobby");
+    if (lobby) lobby.style.display = "none";
+    var fab = $("waFab");
+    if (fab) fab.style.display = "none";
+    var menu = $("clMenu");
+    if (menu) {
+      menu.setAttribute("aria-label", "Configurações");
+      menu.onclick = function () { if (typeof openSettings === "function") openSettings(); };
+    }
+    installCallButtons();
+    openChatList();
+    setHeader(peerLabel, peerAv, presenceText());
+
+    var early = earlyPayloads.splice(0);
+    early.forEach(function (p) { routeOutgoing(p); });
+
+    connectWs();
+    var loadLocal = (typeof carregarSala === "function")
+      ? carregarSala(roomCode).catch(function () {}) : Promise.resolve();
+    loadLocal.then(function () { return loadPending(); })
+      .then(function () { return loadHistory(); })
+      .then(function () { sortRoomMessages(); renderChatList(); updateBadge(); });
+    initPushAfterLogin();
+    return true;
+  }
+
+  function bootAccount() {
+    contaLoading("Entrando na sua conta...");
+    /* adaptador já no lugar: nada vaza pro PeerJS enquanto carrega */
+    conn = adapter;
+    peer = fakePeer;
+    api("/api/me").then(function (data) {
+      var user = (data && data.user) || data;
+      return api("/api/contacts").then(function (contacts) {
+        var list = Array.isArray(contacts) ? contacts : (contacts && contacts.contacts) || [];
+        var ok = false;
+        try { ok = setupAccount(user, list); }
+        catch (err) {
+          contaLoading("Algo travou ao abrir sua conta neste aparelho.",
+            "Toca em tentar de novo. Se continuar, usa a sala antiga por enquanto.");
+          return;
+        }
+        if (!ok) {
+          contaLoading("Conta criada. Aguardando a outra pessoa entrar pra conversa aparecer aqui.",
+            "Quando ela aceitar o convite, toca em tentar de novo.");
+        }
+      });
+    }).catch(function (e) {
+      if (e.status === 401 || e.status === 403) {
+        clearAccountSession();
+        restoreStashedRoom();
+        lobbyPage("convite", "Entrar com convite");
+        $("mxConviteErr").textContent = "Sua sessão neste aparelho expirou. Entra com um convite novo.";
+        return;
+      }
+      contaLoading("Não consegui falar com o servidor agora.",
+        "Confere a internet e tenta de novo. Suas mensagens continuam salvas neste aparelho.");
+    });
+  }
+
+  /* ================= configurações: notificações, aparelhos, sair ================= */
+  function settingsRow(label, action) {
+    var row = document.createElement("div");
+    row.className = "sRow";
+    row.innerHTML = '<span class="ico"></span><span class="lbl"></span><span class="chev">›</span>';
+    row.querySelector(".lbl").textContent = label;
+    row.onclick = action;
+    return row;
+  }
+  function installSettings() {
+    if (typeof openSettings !== "function") return;
+    var _openSettings = openSettings;
+    openSettings = function () {
+      var r = _openSettings.apply(this, arguments);
+      if (ready) {
+        var body = $("sBody");
+        if (body && !$("mxSettingsRows")) {
+          var wrap = document.createElement("div");
+          wrap.id = "mxSettingsRows";
+          wrap.appendChild(settingsRow(pushSettingsLabel(), onPushSettings));
+          wrap.appendChild(settingsRow("Aparelhos conectados", openDevices));
+          wrap.appendChild(settingsRow("Sair da conta", logout));
+          body.appendChild(wrap);
+        }
+      }
+      return r;
+    };
+  }
+  function openSheet(html) {
+    var sheet = $("mxSheet");
+    if (!sheet) {
+      sheet = document.createElement("div");
+      sheet.id = "mxSheet";
+      sheet.innerHTML = '<div id="mxSheetBox"></div>';
+      document.body.appendChild(sheet);
+      sheet.addEventListener("click", function (e) { if (e.target === sheet) closeSheet(); });
+    }
+    $("mxSheetBox").innerHTML = html;
+    sheet.classList.add("open");
+    if (typeof openLayer === "function") openLayer("mxsheet", closeSheet);
+  }
+  function closeSheet() {
+    var sheet = $("mxSheet");
+    if (sheet) sheet.classList.remove("open");
+  }
+  function openDevices() {
+    openSheet('<h3>Aparelhos conectados</h3>' +
+      '<p class="mxSheetSub">Cada aparelho entra com um convite próprio. ' +
+      'Pra conectar outro aparelho, pede um convite novo pra quem administra as contas.</p>' +
+      '<div id="mxDevList"><p class="mxSheetSub">Carregando...</p></div>' +
+      '<button type="button" class="mxSheetBtn" id="mxSheetClose">Fechar</button>');
+    $("mxSheetClose").onclick = function () { closeSheet(); if (typeof closeLayer === "function") closeLayer("mxsheet"); };
+    api("/api/devices").then(function (data) {
+      var list = Array.isArray(data) ? data : (data && data.devices) || [];
+      var box = $("mxDevList");
+      if (!box) return;
+      box.innerHTML = "";
+      if (!list.length) box.innerHTML = '<p class="mxSheetSub">Nenhum aparelho listado.</p>';
+      list.forEach(function (d) {
+        var isThis = d.current || (session && d.id === session.deviceId);
+        var row = document.createElement("div");
+        row.className = "mxDev";
+        var when = d.lastSeenAt ? "visto " + fmtHHMM(d.lastSeenAt) +
+          " de " + new Date(d.lastSeenAt).toLocaleDateString("pt-BR")
+          : d.createdAt ? "desde " + new Date(d.createdAt).toLocaleDateString("pt-BR") : "";
+        row.innerHTML = '<div class="mxDevBody"><b></b><small></small></div>' +
+          (isThis ? '<span class="mxThis">Este aparelho</span>'
+                  : '<button type="button">Desconectar</button>');
+        row.querySelector("b").textContent = d.label || d.deviceLabel || d.name || "Aparelho";
+        row.querySelector("small").textContent = when;
+        var btn = row.querySelector("button");
+        if (btn) btn.onclick = function () {
+          if (!confirm("Desconectar esse aparelho da conta?")) return;
+          btn.disabled = true;
+          api("/api/devices/revoke", { method: "POST", body: { deviceId: d.id } })
+            .then(function () { toast("Aparelho desconectado."); openDevices(); })
+            .catch(function () { btn.disabled = false; toast("Não consegui desconectar agora."); });
+        };
+        box.appendChild(row);
+      });
+    }).catch(function () {
+      var box = $("mxDevList");
+      if (box) box.innerHTML = '<p class="mxSheetSub">Não consegui carregar os aparelhos agora.</p>';
+    });
+  }
+  function logout() {
+    if (!confirm("Sair da conta neste aparelho? Pra voltar, precisa de um convite novo.")) return;
+    wsClosedByUs = true;
+    var done = function () {
+      clearAccountSession();
+      try {
+        localStorage.removeItem("mxacc-profile-synced");
+        if (typeof remover === "function" && roomCode) remover("__mxacc-pending:" + roomCode);
+      } catch (e) {}
+      restoreStashedRoom();
+      location.reload();
+    };
+    Promise.all([
+      api("/api/push/unsubscribe", { method: "POST", body: {} }).catch(function () {}),
+      session && session.deviceId
+        ? api("/api/devices/revoke", { method: "POST", body: { deviceId: session.deviceId } }).catch(function () {})
+        : Promise.resolve()
+    ]).then(done, done);
+  }
+
+  /* ================= PWA + push ================= */
+  var swRegistration = null;
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator)) return Promise.resolve(null);
+    if (location.protocol !== "https:" && location.hostname !== "localhost" &&
+        location.hostname !== "127.0.0.1") return Promise.resolve(null);
+    return navigator.serviceWorker.register("./sw.js")
+      .then(function (reg) { swRegistration = reg; return reg; })
+      .catch(function () { return null; });
+  }
+  function pushSupported() {
+    return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  }
+  function isIosNotInstalled() {
+    var ios = /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+    var standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    return ios && !standalone;
+  }
+  function urlBase64ToUint8Array(base64) {
+    var padding = "=".repeat((4 - base64.length % 4) % 4);
+    var b64 = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+    var raw = atob(b64);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function postSubscription(sub) {
+    return api("/api/push/subscribe", { method: "POST", body: { subscription: sub.toJSON() } });
+  }
+  function subscribePush() {
+    return registerServiceWorker().then(function (reg) {
+      if (!reg) throw new Error("sem service worker");
+      return navigator.serviceWorker.ready.then(function () { return reg; });
+    }).then(function (reg) {
+      return api("/api/push/config").then(function (cfg) {
+        if (!cfg || !cfg.publicKey) throw new Error("push não configurado");
+        return reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(cfg.publicKey)
+        });
+      });
+    }).then(postSubscription);
+  }
+  function enablePush() {
+    if (!pushSupported()) {
+      toast(isIosNotInstalled()
+        ? "No iPhone, adiciona o MessageX à Tela de Início pra ativar notificações."
+        : "Este navegador não suporta notificações do MessageX.");
+      return Promise.resolve(false);
+    }
+    return Notification.requestPermission().then(function (perm) {
+      if (perm !== "granted") {
+        toast("Notificações bloqueadas. Libera nas configurações do navegador pra receber avisos.");
+        refreshPushBar();
+        return false;
+      }
+      return subscribePush().then(function () {
+        toast("Notificações ativadas 🔔");
+        refreshPushBar();
+        return true;
+      }).catch(function () {
+        toast("Não consegui ativar as notificações agora.");
+        return false;
+      });
+    });
+  }
+  function pushSettingsLabel() {
+    if (!pushSupported()) return "Notificações (indisponível neste navegador)";
+    if (Notification.permission === "granted") return "Notificações ativadas";
+    if (Notification.permission === "denied") return "Notificações bloqueadas";
+    return "Ativar notificações";
+  }
+  function onPushSettings() {
+    if (pushSupported() && Notification.permission === "denied") {
+      toast("As notificações estão bloqueadas pro MessageX. Libera no cadeado da barra de endereço do navegador.");
+      return;
+    }
+    if (pushSupported() && Notification.permission === "granted") {
+      subscribePush().then(function () { toast("Notificações ativadas 🔔"); })
+        .catch(function () { toast("Não consegui confirmar as notificações agora."); });
+      return;
+    }
+    enablePush();
+  }
+  function refreshPushBar() {
+    var bar = $("mxPushBar");
+    if (!bar) return;
+    var dismissed = 0;
+    try { dismissed = Number(localStorage.getItem("mxacc-push-dismissed") || 0); } catch (e) {}
+    var show = ready && pushSupported() && Notification.permission === "default" &&
+      nowMs() - dismissed > 7 * 24 * 3600 * 1000;
+    if (ready && isIosNotInstalled() && nowMs() - dismissed > 7 * 24 * 3600 * 1000) {
+      bar.querySelector("span").textContent =
+        "Adiciona o MessageX à Tela de Início pra abrir igual aplicativo e receber notificações.";
+      bar.querySelector(".mxPushGo").textContent = "Entendi";
+      show = true;
+    }
+    bar.classList.toggle("open", !!show);
+  }
+  function buildPushBar() {
+    if ($("mxPushBar")) return;
+    var bar = document.createElement("div");
+    bar.id = "mxPushBar";
+    bar.innerHTML = '<span>Ativa as notificações pra saber quando chegar mensagem, mesmo com o app fechado.</span>' +
+      '<button type="button" class="mxPushGo">Ativar</button>' +
+      '<button type="button" class="mxPushX" aria-label="Agora não">✕</button>';
+    var footer = document.querySelector(".footerRow");
+    if (footer && footer.parentNode) footer.parentNode.insertBefore(bar, footer);
+    bar.querySelector(".mxPushGo").onclick = function () {
+      if (isIosNotInstalled()) {
+        try { localStorage.setItem("mxacc-push-dismissed", String(nowMs())); } catch (e) {}
+        refreshPushBar();
+        return;
+      }
+      enablePush();
+    };
+    bar.querySelector(".mxPushX").onclick = function () {
+      try { localStorage.setItem("mxacc-push-dismissed", String(nowMs())); } catch (e) {}
+      refreshPushBar();
+    };
+  }
+  function initPushAfterLogin() {
+    buildPushBar();
+    refreshPushBar();
+    if (!pushSupported()) return;
+    registerServiceWorker().then(function (reg) {
+      if (!reg) return;
+      if (Notification.permission === "granted") {
+        /* re-registra a inscrição (troca de chave/aparelho) sem pedir nada */
+        reg.pushManager.getSubscription().then(function (sub) {
+          if (sub) postSubscription(sub).catch(function () {});
+          else subscribePush().catch(function () {});
+        }).catch(function () {});
+      }
+    });
+  }
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", function (ev) {
+      if (ev.data && ev.data.type === "mx-push-resubscribed" && ev.data.subscription && ready) {
+        api("/api/push/subscribe", { method: "POST", body: { subscription: ev.data.subscription } })
+          .catch(function () {});
+      }
+    });
+  }
+
+  /* ================= chamadas de voz/vídeo ================= */
+  var call = null; /* {id, pc, stream, video, role, state, startedAt, timer, ice[], offer} */
+  var ringCtx = null, ringTimer = null;
+  var SVG_PHONE = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 10a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.5 2.9.7a2 2 0 0 1 1.6 1.9z"/></svg>';
+  var SVG_VIDEO = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="M15 10l7-3v10l-7-3"/></svg>';
+  var SVG_MIC = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+  var SVG_CAM = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="M15 10l7-3v10l-7-3"/></svg>';
+  var SVG_END = '<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M12 9c-1.6 0-3.2.3-4.7.8L5 7.5A13.4 13.4 0 0 1 12 5.6c2.5 0 4.9.7 7 1.9l-2.3 2.3C15.2 9.3 13.6 9 12 9zm9.6 5.6-2.8-2.8a1.6 1.6 0 0 0-2 .2l-1.7 1.7a11.6 11.6 0 0 1-6.2-6.2L10.6 6a1.6 1.6 0 0 0 .2-2L8 1.2a1.6 1.6 0 0 0-2.3 0L2.6 4.3a1.6 1.6 0 0 0-.4 1.5C2.9 14.3 9.7 21.1 18.2 21.8a1.6 1.6 0 0 0 1.5-.4l3.1-3.1a1.6 1.6 0 0 0 0-2.3z" transform="rotate(135 12 12)"/></svg>';
+
+  function installCallButtons() {
+    if ($("mxCallVoice")) return;
+    var header = document.querySelector("header.dm");
+    var anchor = $("bgBtn");
+    if (!header) return;
+    [["mxCallVoice", SVG_PHONE, "Chamada de voz", false],
+     ["mxCallVideo", SVG_VIDEO, "Chamada de vídeo", true]].forEach(function (cfg) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.id = cfg[0];
+      b.className = "icon mxCallBtn";
+      b.setAttribute("aria-label", cfg[2]);
+      b.innerHTML = cfg[1];
+      b.onclick = function () { startCall(cfg[3]); };
+      if (anchor) header.insertBefore(b, anchor); else header.appendChild(b);
+    });
+    toggleCallButtons(typeof currentChatKey === "undefined" || currentChatKey === "room");
+  }
+  function toggleCallButtons(show) {
+    ["mxCallVoice", "mxCallVideo"].forEach(function (id) {
+      var b = $(id);
+      if (b) b.hidden = !(ready && show);
+    });
+  }
+  function buildCallUi() {
+    if ($("mxCall")) return;
+    var el = document.createElement("div");
+    el.id = "mxCall";
+    el.innerHTML =
+      '<video id="mxCallRemote" autoplay playsinline></video>' +
+      '<div id="mxCallShade"></div>' +
+      '<video id="mxCallLocal" autoplay playsinline muted hidden></video>' +
+      '<div id="mxCallHead"><img id="mxCallAv" alt="">' +
+      '<div id="mxCallName"></div><div id="mxCallStatus"></div></div>' +
+      '<div id="mxCallCtrls">' +
+      '<button type="button" class="mxCallCtl" id="mxCallMute" aria-label="Silenciar">' + SVG_MIC + '</button>' +
+      '<button type="button" class="mxCallCtl" id="mxCallCam" aria-label="Câmera">' + SVG_CAM + '</button>' +
+      '<button type="button" class="mxCallCtl end" id="mxCallEnd" aria-label="Encerrar">' + SVG_END + '</button>' +
+      '<button type="button" class="mxCallCtl accept" id="mxCallAccept" aria-label="Atender" hidden>' + SVG_PHONE + '</button>' +
+      '</div>';
+    document.body.appendChild(el);
+    $("mxCallEnd").onclick = function () { endCall(true); };
+    $("mxCallAccept").onclick = acceptCall;
+    $("mxCallMute").onclick = function () {
+      if (!call || !call.stream) return;
+      var track = call.stream.getAudioTracks()[0];
+      if (!track) return;
+      track.enabled = !track.enabled;
+      this.classList.toggle("off", !track.enabled);
+    };
+    $("mxCallCam").onclick = function () {
+      if (!call || !call.stream) return;
+      var track = call.stream.getVideoTracks()[0];
+      if (!track) return;
+      track.enabled = !track.enabled;
+      this.classList.toggle("off", !track.enabled);
+      var local = $("mxCallLocal");
+      if (local) local.hidden = !track.enabled;
+    };
+  }
+  function showCallUi(status, incoming) {
+    buildCallUi();
+    $("mxCallAv").src = peerAv || letterAvatar(peerLabel || "?", "#52616d");
+    $("mxCallName").textContent = peerLabel || "Outra pessoa";
+    $("mxCallStatus").textContent = status;
+    $("mxCallAccept").hidden = !incoming;
+    $("mxCallMute").hidden = !!incoming;
+    $("mxCallCam").hidden = !!incoming || !(call && call.video);
+    $("mxCall").classList.add("open");
+    if (typeof openLayer === "function") openLayer("mxcall", function () { endCall(true); });
+  }
+  function setCallStatus(text) {
+    var el = $("mxCallStatus");
+    if (el) el.textContent = text;
+  }
+  function startRing() {
+    stopRing();
+    if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
+    try {
+      ringCtx = ringCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (ringCtx.state === "suspended") ringCtx.resume();
+      var beep = function () {
+        if (!ringCtx) return;
+        [0, 0.35].forEach(function (delay) {
+          var osc = ringCtx.createOscillator(), gain = ringCtx.createGain();
+          osc.frequency.value = 880;
+          gain.gain.setValueAtTime(0.0001, ringCtx.currentTime + delay);
+          gain.gain.exponentialRampToValueAtTime(0.12, ringCtx.currentTime + delay + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, ringCtx.currentTime + delay + 0.28);
+          osc.connect(gain).connect(ringCtx.destination);
+          osc.start(ringCtx.currentTime + delay);
+          osc.stop(ringCtx.currentTime + delay + 0.3);
+        });
+      };
+      beep();
+      ringTimer = setInterval(beep, 1600);
+    } catch (e) {}
+  }
+  function stopRing() {
+    clearInterval(ringTimer);
+    ringTimer = null;
+    if (navigator.vibrate) navigator.vibrate(0);
+  }
+  function getMedia(video) {
+    var constraints = { audio: true, video: video ? { facingMode: "user" } : false };
+    return navigator.mediaDevices.getUserMedia(constraints).catch(function (err) {
+      if (!video) throw err;
+      toast("Câmera indisponível, ligando só com voz.");
+      return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    });
+  }
+  function newPeerConnection() {
+    var ice = (typeof PEER_CONFIG !== "undefined" && PEER_CONFIG.config)
+      ? PEER_CONFIG.config.iceServers : [{ urls: "stun:stun.l.google.com:19302" }];
+    var pc = new RTCPeerConnection({ iceServers: ice });
+    pc.onicecandidate = function (ev) {
+      if (ev.candidate && call)
+        routeOutgoing({ type: "call-ice", callId: call.id, candidate: ev.candidate.toJSON() });
+    };
+    pc.ontrack = function (ev) {
+      var remote = $("mxCallRemote");
+      if (remote && ev.streams && ev.streams[0]) remote.srcObject = ev.streams[0];
+      if (call && call.state !== "active") {
+        call.state = "active";
+        call.startedAt = nowMs();
+        stopRing();
+        tickCallTimer();
+      }
+    };
+    pc.onconnectionstatechange = function () {
+      if (!call || call.pc !== pc) return;
+      if (pc.connectionState === "failed") { toast("A chamada caiu."); endCall(true); }
+      else if (pc.connectionState === "disconnected") setCallStatus("Reconectando...");
+      else if (pc.connectionState === "connected" && call.state === "active") tickCallTimer();
+    };
+    return pc;
+  }
+  function tickCallTimer() {
+    if (!call || call.state !== "active") return;
+    var s = Math.floor((nowMs() - call.startedAt) / 1000);
+    setCallStatus(String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"));
+    clearTimeout(call.timer);
+    call.timer = setTimeout(tickCallTimer, 1000);
+  }
+  function attachLocal(stream, video) {
+    var local = $("mxCallLocal");
+    if (local) {
+      local.srcObject = stream;
+      local.hidden = !(video && stream.getVideoTracks().length);
+    }
+    var camBtn = $("mxCallCam");
+    if (camBtn) camBtn.hidden = !(video && stream.getVideoTracks().length);
+  }
+  function startCall(video) {
+    if (!ready || call) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast("Este navegador não suporta chamadas. Abre no Chrome.");
+      return;
+    }
+    call = { id: "call-" + nowMs().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+             video: !!video, role: "caller", state: "calling", ice: [], pc: null, stream: null };
+    showCallUi(contact && !contact.online
+      ? "Chamando... (a outra pessoa está offline, vai tocar quando abrir o app)"
+      : "Chamando...", false);
+    getMedia(video).then(function (stream) {
+      if (!call) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      call.stream = stream;
+      attachLocal(stream, video);
+      call.pc = newPeerConnection();
+      stream.getTracks().forEach(function (t) { call.pc.addTrack(t, stream); });
+      return call.pc.createOffer().then(function (offer) {
+        return call.pc.setLocalDescription(offer).then(function () {
+          routeOutgoing({ type: "call-offer", callId: call.id, video: !!video,
+                          sdp: call.pc.localDescription, ts: nowMs() });
+          call.timeout = setTimeout(function () {
+            if (call && call.state === "calling") {
+              toast("Sem resposta.");
+              endCall(true);
+            }
+          }, 45000);
+        });
+      });
+    }).catch(function () {
+      toast("Não consegui acessar o microfone" + (video ? "/câmera" : "") + ". Confere a permissão do navegador.");
+      endCall(false);
+    });
+  }
+  function onCallSignal(p) {
+    if (p.type === "call-offer") {
+      if (p.ts && nowMs() - p.ts > 45000) return; /* offer velho da fila: não toca fantasma */
+      if (call) { routeOutgoing({ type: "call-reject", callId: p.callId, reason: "busy" }); return; }
+      call = { id: p.callId, video: !!p.video, role: "callee", state: "ringing",
+               ice: [], pc: null, stream: null, offer: p.sdp };
+      showCallUi(p.video ? "Chamada de vídeo" : "Chamada de voz", true);
+      startRing();
+      routeOutgoing({ type: "call-ringing", callId: p.callId });
+      call.timeout = setTimeout(function () {
+        if (call && call.state === "ringing") {
+          addSys("Chamada perdida de " + (peerLabel || "outra pessoa"));
+          endCall(false);
+        }
+      }, 45000);
+      return;
+    }
+    if (!call || p.callId !== call.id) return;
+    if (p.type === "call-ringing" && call.role === "caller") setCallStatus("Tocando...");
+    else if (p.type === "call-answer" && call.pc) {
+      call.pc.setRemoteDescription(p.sdp).then(function () {
+        call.ice.splice(0).forEach(function (c) { call.pc.addIceCandidate(c).catch(function () {}); });
+      }).catch(function () {});
+    }
+    else if (p.type === "call-ice" && p.candidate) {
+      if (call.pc && call.pc.remoteDescription)
+        call.pc.addIceCandidate(p.candidate).catch(function () {});
+      else call.ice.push(p.candidate);
+    }
+    else if (p.type === "call-reject") {
+      toast(p.reason === "busy" ? "A outra pessoa está em outra chamada." : "Chamada recusada.");
+      endCall(false);
+    }
+    else if (p.type === "call-end") {
+      if (call.state === "ringing") addSys("Chamada perdida de " + (peerLabel || "outra pessoa"));
+      endCall(false);
+    }
+  }
+  function acceptCall() {
+    if (!call || call.role !== "callee") return;
+    stopRing();
+    $("mxCallAccept").hidden = true;
+    $("mxCallMute").hidden = false;
+    setCallStatus("Conectando...");
+    var video = call.video;
+    getMedia(video).then(function (stream) {
+      if (!call) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      call.stream = stream;
+      attachLocal(stream, video);
+      call.pc = newPeerConnection();
+      stream.getTracks().forEach(function (t) { call.pc.addTrack(t, stream); });
+      return call.pc.setRemoteDescription(call.offer)
+        .then(function () {
+          call.ice.splice(0).forEach(function (c) { call.pc.addIceCandidate(c).catch(function () {}); });
+          return call.pc.createAnswer();
+        })
+        .then(function (answer) { return call.pc.setLocalDescription(answer); })
+        .then(function () {
+          call.state = "connecting";
+          routeOutgoing({ type: "call-answer", callId: call.id, sdp: call.pc.localDescription });
+        });
+    }).catch(function () {
+      toast("Não consegui acessar o microfone" + (video ? "/câmera" : "") + ". Confere a permissão do navegador.");
+      routeOutgoing({ type: "call-reject", callId: call.id, reason: "media" });
+      endCall(false);
+    });
+  }
+  function endCall(notify) {
+    if (!call) { var el0 = $("mxCall"); if (el0) el0.classList.remove("open"); return; }
+    var wasActive = call.state === "active" && call.startedAt;
+    var duration = wasActive ? Math.floor((nowMs() - call.startedAt) / 1000) : 0;
+    var wasVideo = call.video;
+    if (notify) {
+      routeOutgoing(call.state === "ringing"
+        ? { type: "call-reject", callId: call.id, reason: "declined" }
+        : { type: "call-end", callId: call.id });
+    }
+    stopRing();
+    clearTimeout(call.timeout);
+    clearTimeout(call.timer);
+    if (call.stream) call.stream.getTracks().forEach(function (t) { t.stop(); });
+    if (call.pc) { try { call.pc.close(); } catch (e) {} }
+    call = null;
+    var el = $("mxCall");
+    if (el) el.classList.remove("open");
+    ["mxCallRemote", "mxCallLocal"].forEach(function (id) {
+      var v = $(id);
+      if (v) v.srcObject = null;
+    });
+    if (typeof closeLayer === "function") { try { closeLayer("mxcall"); } catch (e) {} }
+    if (wasActive && duration > 0) {
+      addSys((wasVideo ? "Chamada de vídeo" : "Chamada de voz") + " · " +
+        String(Math.floor(duration / 60)).padStart(2, "0") + ":" + String(duration % 60).padStart(2, "0"));
+    }
+  }
+  window.addEventListener("beforeunload", function () {
+    if (call) routeOutgoing({ type: "call-end", callId: call.id });
+  });
+
+  /* ================= init ================= */
+  document.addEventListener("visibilitychange", function () {
+    sendFocus();
+    if (!document.hidden && ready) {
+      if (!wsOpen) { wsTries = 0; connectWs(); }
+      refreshContacts();
+      updateBadge();
+    }
+  });
+  window.addEventListener("focus", sendFocus);
+  window.addEventListener("blur", sendFocus);
+  window.addEventListener("online", function () {
+    if (ready && !wsOpen) { wsTries = 0; clearTimeout(wsTimer); connectWs(); }
+  });
+  /* segurar na conversa não apaga a conta: sair é nas configurações */
+  document.addEventListener("click", function (e) {
+    if (!ready) return;
+    var btn = e.target.closest && e.target.closest('#waSel [data-a="apagar"]');
+    if (btn) {
+      e.stopPropagation();
+      e.preventDefault();
+      toast("Pra sair da conta, usa Configurações → Sair da conta.");
+    }
+  }, true);
+
+  installUiWraps();
+  installSettings();
+  buildLobbyPages();
+  registerServiceWorker(); /* atalho/ícone e shell offline valem em qualquer modo */
+
+  if (accountIntent && session && session.deviceToken) {
+    if (conviteParam) history.replaceState(null, "", location.pathname + location.hash);
+    bootAccount();
+  } else if (accountIntent && conviteParam) {
+    lobbyPage("convite", "Entrar com convite");
+  }
+  /* sem sessão e sem convite: lobby de sala antigo, com "Entrar com convite" */
+})();
+</script>
+
 </body>
 </html>
