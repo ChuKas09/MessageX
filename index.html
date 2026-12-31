@@ -2,10 +2,10 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="7">
+<meta name="mx-version" content="8">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -3855,15 +3855,15 @@ function updateMentionMenu() {
 
 /* teclado: ajusta a altura à área visível e mantém a última mensagem colada na barra */
 function fitToVisibleArea() {
-  /* altura é do CSS (uma variável só, --mx-vh); aqui só cola no fim */
-  window.scrollTo(0, 0);
+  /* altura/posição são do CSS (--mx-vh/--mx-top); aqui só cola no fim.
+     Nada de scrollTo: lutar com a rolagem do navegador atrás do teclado
+     era o motor do "site sobe depois do teclado" + pretão ao fechar. */
   /* só cola no fim se já estava no fim (ou envio por Enter forçando):
      quem rolou pra cima pra ler não é puxado pra baixo pelo teclado/resize */
   if (typeof window.__mxStickBottom !== "function" || window.__mxStickBottom()) scrollToEnd();
 }
 if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", fitToVisibleArea);
-  window.visualViewport.addEventListener("scroll", () => window.scrollTo(0, 0));
 }
 $("msgInput").addEventListener("focus", () => setTimeout(fitToVisibleArea, 250));
 $("msgInput").addEventListener("blur", () => { setTimeout(fitToVisibleArea, 250); setTimeout(fitToVisibleArea, 600); });
@@ -12143,9 +12143,15 @@ if (typeof module !== "undefined" && module.exports) {
     /* giro de tela: altura cheia muda de verdade */
     if (Math.abs(window.innerWidth - (apply._w || 0)) > 120) { fullH = h; apply._w = window.innerWidth; }
     document.documentElement.style.setProperty("--mx-vh", h + "px");
+    /* compensa o deslocamento da área visível: quando o navegador rola
+       a página atrás do teclado (Opera), o app acompanha em vez de subir
+       depois e deixar o pretão onde o teclado estava */
+    var top = vv ? vv.offsetTop : 0;
+    document.documentElement.style.setProperty("--mx-top", top + "px");
     var kbd = (fullH > 0 && h < fullH * 0.82) || !!focusedInput;
     document.body.classList.toggle("mx-kbd", kbd);
-    if (kbd && window.scrollY) window.scrollTo(0, 0);
+    document.body.classList.toggle("mx-link-focus",
+      !!(focusedInput && focusedInput.id === "w2gInput"));
   }
   function isTextField(el) {
     return el && (el.id === "msgInput" || el.id === "w2gInput" ||
@@ -12192,7 +12198,10 @@ if (typeof module !== "undefined" && module.exports) {
     }
     setTimeout(apply, 80);
   });
-  if (window.visualViewport) window.visualViewport.addEventListener("resize", apply);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", apply);
+    window.visualViewport.addEventListener("scroll", apply);
+  }
   window.addEventListener("resize", apply);
   window.addEventListener("orientationchange", function () { setTimeout(apply, 250); });
   apply();
@@ -12210,8 +12219,12 @@ if (typeof module !== "undefined" && module.exports) {
      Palco: 16:9 de verdade, largura manda, teto de 42% da tela.
      Teclado: palco vira faixa de até 140px. Fundo: camada fixa imóvel. -->
 <style>
-  html, body { height: var(--mx-vh, 100dvh); }
-  body { overflow: hidden; }
+  html { height: 100%; overscroll-behavior: none; }
+  body {
+    position: fixed; left: 0; right: 0;
+    top: var(--mx-top, 0px); height: var(--mx-vh, 100dvh);
+    overflow: hidden; overscroll-behavior: none;
+  }
   #bgLayer {
     position: fixed; inset: 0; width: auto; height: auto;
     transform: none; transition: none; z-index: -1;
@@ -12231,10 +12244,18 @@ if (typeof module !== "undefined" && module.exports) {
     position: absolute; inset: 0; width: 100%; height: 100%;
     min-height: 0; transform: none; border: 0; background: #000;
   }
-  body.mx-kbd.w2g-open:not(.stream) .w2gBar { display: none; }
+  /* barra do W2G some com teclado SÓ quando o foco não é o campo de link:
+     esconder a barra com o campo focado derrubava o foco e o teclado
+     subia e descia sozinho (bug do "Cole um link") */
+  body.mx-kbd.w2g-open:not(.stream):not(.mx-link-focus) .w2gBar { display: none; }
   body.mx-kbd.w2g-open:not(.stream) .w2gStage {
     height: clamp(84px, calc(var(--mx-vh, 100dvh) * 0.26), 140px);
-    width: auto; aspect-ratio: 16 / 9; max-width: 100%;
+    width: min(100%, calc(clamp(84px, calc(var(--mx-vh, 100dvh) * 0.26), 140px) * 16 / 9));
+    aspect-ratio: auto; max-width: 100%;
+  }
+  body.mx-link-focus.w2g-open:not(.stream) .w2gStage {
+    height: clamp(64px, calc(var(--mx-vh, 100dvh) * 0.18), 100px);
+    width: min(100%, calc(clamp(64px, calc(var(--mx-vh, 100dvh) * 0.18), 100px) * 16 / 9));
   }
   .footerRow { z-index: 7; padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px)); }
   .pill { flex: 1 1 auto; width: 100%; min-width: 0; display: flex; align-items: center; gap: 2px; background: rgba(42,55,66,.94); border-radius: 999px; padding: 4px 6px 4px 4px; }
