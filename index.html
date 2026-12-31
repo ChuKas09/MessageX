@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="17">
+<meta name="mx-version" content="18">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2897,7 +2897,7 @@ async function renderStickers() {
   grid.innerHTML = "";
   let vids = [];
   try { vids = await videoStickersAll(); } catch (e) { vids = []; }
-  $("stickerEmpty").style.display = (stickers.length || vids.length) ? "none" : "block";
+  $("stickerEmpty").style.display = (stickers.length || vids.length) ? "none" : "flex";
 
   stickers.forEach((src, i) => {
     const img = document.createElement("img");
@@ -12868,7 +12868,7 @@ window.__mxBack = function () {
   return "";
 };
 </script>
-<!-- ===== Editor ao vivo de layout e player (2.7v) =====
+<!-- ===== Editor ao vivo de layout e player (2.7v, ergonomia 2.8v) =====
      Ele ajusta ele mesmo, testando na hora, em vez de medidas a cegas.
      Painel no menu + ("Ajustar layout"), sliders aplicam ao vivo com a
      conversa/W2G visiveis, valores salvos SO neste aparelho (localStorage),
@@ -12935,13 +12935,29 @@ window.__mxBack = function () {
     border: 0; border-radius: 999px; background: rgba(255,255,255,.13); color: #fff;
     min-height: 36px; padding: 6px 12px; font-weight: 700; font-size: 13px; cursor: pointer;
   }
-  .mxEdBody { overflow-y: auto; padding: 2px 14px 10px; -webkit-overflow-scrolling: touch; }
+  .mxEdBody { overflow-y: auto; padding: 2px 6px 10px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
   .mxEdSec { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
     color: rgba(255,255,255,.55); margin: 12px 0 2px; }
   .mxEdRow { padding: 5px 0 2px; }
-  .mxEdRow label { display: flex; justify-content: space-between; font-size: 14px; }
+  .mxEdRow label { display: flex; justify-content: space-between; font-size: 14px; padding: 0 10px; }
   .mxEdRow label b { color: #7dd3fc; font-variant-numeric: tabular-nums; }
-  .mxEdRow input[type=range] { width: 100%; height: 34px; accent-color: #0095f6; margin: 0; }
+  /* trilho curto com respiro dos lados: margem livre pra rolar sem tocar no controle;
+     pan-y deixa o gesto vertical rolar o painel, so o horizontal mexe no valor */
+  .mxEdRow input[type=range] { width: calc(100% - 56px); height: 34px; accent-color: #0095f6; margin: 0 28px; display: block; touch-action: pan-y; }
+  .mxEdSec, .mxEdHint { padding-left: 10px; padding-right: 10px; }
+  /* folha de figurinhas (2.8v): acima do composer, cabecalho compacto, grade com altura de verdade */
+  #stickerPanel { left: 8px; right: 8px; bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    height: min(48dvh, 430px); max-height: calc(100dvh - 170px); border-radius: 22px;
+    padding: 8px 12px 12px; gap: 8px; z-index: 30; }
+  #stickerPanel::before { margin-bottom: 0; }
+  #stickerHead { flex-shrink: 0; min-height: 36px; }
+  #stickerHead b { font-size: 16px; }
+  #stickerPanel #stickerHead button { padding: 7px 10px; font-size: 14px; white-space: nowrap; }
+  #stickerPanel #stickerHead #stickerClose { width: 36px; height: 36px; font-size: 16px; }
+  #stickerGrid { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start;
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; padding: 2px; }
+  #stickerEmpty { flex: 1 1 auto; display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 16px 24px; font-size: 14px; line-height: 1.5; color: rgba(255,255,255,.62); }
   .mxEdHint { font-size: 12.5px; color: rgba(255,255,255,.62); margin: 8px 0 0; line-height: 1.45; }
   .mxEdFoot { display: flex; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }
   .mxEdFoot button { flex: 1 1 auto; }
@@ -12981,6 +12997,12 @@ window.__mxBack = function () {
     fontSize:     { min: 13,  max: 19,  def: 15,  unit: "px", label: "Tamanho do texto" },
     maxWidth:     { min: 55,  max: 92,  def: 78,  unit: "%",  label: "Largura máxima das bolhas" }
   };
+  /* gesto no slider: vertical rola o painel sem mudar valor; horizontal ajusta */
+  function gestureKind(dx, dy) {
+    var ax = Math.abs(dx), ay = Math.abs(dy);
+    if (Math.max(ax, ay) < 8) return "wait";
+    return ay > ax ? "scroll" : "slide";
+  }
   function clampVal(k, v) {
     var s = SPEC[k]; if (!s) return v;
     var n = Number(v); if (!isFinite(n)) return s.def;
@@ -13061,6 +13083,7 @@ window.__mxBack = function () {
         '<input type="range" id="mxEdR-' + k + '" min="' + s.min + '" max="' + s.max + '" step="1" value="' + state[k] + '"></div>';
     }
     html += '<p class="mxEdHint">Mexeu, mudou na hora — com a conversa e o vídeo visíveis atrás. ' +
+      'Pra descer a lista, arrasta na vertical em qualquer lugar — o controle só muda arrastando pro lado. ' +
       'Com o painel aberto dá pra <b>arrastar o canto azul do player</b> pra redimensionar e ' +
       '<b>arrastar o nome no topo</b> pros lados. Fica salvo só neste aparelho; o padrão da outra pessoa não muda.</p>' +
       '<textarea id="mxEdIo" placeholder="Cole aqui os ajustes copiados de outro aparelho"></textarea></div>' +
@@ -13075,11 +13098,43 @@ window.__mxBack = function () {
     Object.keys(SPEC).forEach(function (k) {
       var inp = panel.querySelector("#mxEdR-" + k);
       inputs[k] = inp; values[k] = panel.querySelector("#mxEdV-" + k);
-      var before = null;
-      inp.addEventListener("pointerdown", function () { before = JSON.stringify(state); });
+      var before = null, drag = null;
+      var body = panel.querySelector(".mxEdBody");
+      function valueAt(clientX) {
+        var r = inp.getBoundingClientRect();
+        var t = r.width ? (clientX - r.left) / r.width : 0;
+        return SPEC[k].min + Math.min(1, Math.max(0, t)) * (SPEC[k].max - SPEC[k].min);
+      }
+      inp.addEventListener("pointerdown", function (e) {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        e.preventDefault();
+        before = JSON.stringify(state);
+        drag = { x: e.clientX, y: e.clientY, lastY: e.clientY, kind: "wait" };
+        try { inp.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      inp.addEventListener("pointermove", function (e) {
+        if (!drag) return;
+        if (drag.kind === "wait") drag.kind = gestureKind(e.clientX - drag.x, e.clientY - drag.y);
+        if (drag.kind === "scroll") {
+          body.scrollTop -= (e.clientY - drag.lastY);
+        } else if (drag.kind === "slide") {
+          setVal(k, valueAt(e.clientX), false);
+        }
+        drag.lastY = e.clientY;
+      });
+      function endDrag(e) {
+        if (!drag) return;
+        if (drag.kind === "wait" && e.type === "pointerup") setVal(k, valueAt(e.clientX), false);
+        drag = null;
+        if (before !== null && before !== JSON.stringify(state)) pushUndo(before);
+        before = null; save(); refreshPanel();
+      }
+      inp.addEventListener("pointerup", endDrag);
+      inp.addEventListener("pointercancel", endDrag);
       inp.addEventListener("focus", function () { if (before === null) before = JSON.stringify(state); });
-      inp.addEventListener("input", function () { setVal(k, inp.value, false); });
+      inp.addEventListener("input", function () { if (!drag) setVal(k, inp.value, false); });
       inp.addEventListener("change", function () {
+        if (drag) return;
         if (before !== null && before !== JSON.stringify(state)) pushUndo(before);
         before = null; save(); refreshPanel();
       });
@@ -13202,7 +13257,7 @@ window.__mxBack = function () {
     save();
   }
   window.__mxLayoutLive = {
-    SPEC: SPEC, defaults: defaults, sanitize: sanitize, clampVal: clampVal,
+    SPEC: SPEC, defaults: defaults, sanitize: sanitize, clampVal: clampVal, gestureKind: gestureKind,
     get: function () { return JSON.parse(JSON.stringify(state)); },
     open: openPanel, close: closePanel,
     isOpen: function () { return !!(panel && panel.classList.contains("open")); }
