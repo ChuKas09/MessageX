@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="22">
+<meta name="mx-version" content="24">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12883,69 +12883,56 @@ window.__mxBack = function () {
     --mx-ed-head-x: 0px; --mx-ed-head-h: 0px; --mx-ed-head-icon: 40px;
     --mx-ed-composer-icon: 40px;
   }
-  /* tamanho do player de verdade (2.9v): abaixo de 100% o palco encolhe
-     inteiro; acima de 100% o palco CRESCE pra baixo e o iframe acompanha
-     em modo cover (corta as laterais do video, sem achatar e sem faixa
-     preta). Antes largura ja nascia em 100% e o teto de altura nunca
-     entrava em retrato: os sliders nao mudavam nada. */
-  /* CONSENSO (3.2v): esticar pra baixo sacrificando largura. Acima de
-     100% o palco fica mais ALTO e mais ESTREITO (largura 100/raiz(s),
-     altura base*raiz(s)); o iframe continua caixa 16:9 e e espremido
-     na horizontal (scaleX 1/s) pra caber INTEIRO no palco: nada sai
-     da tela, nada corta lateral, sem faixa preta. A imagem deforma
-     (esticada na vertical) — e o preco dito no painel. */
-  body.w2g-open:not(.stream) .w2gStage {
-    --pw: var(--mx-ed-player-w);
+  /* PLAYER MANUAL (3.3v): ele puxa bordas/cantos e define largura E
+     altura na mao. O palco tem exatamente o tamanho escolhido — com
+     teclado aberto ou fechado, retrato ou paisagem (teto so fisico:
+     cabecalho+palco+composer precisam caber na area visivel; quem cede
+     e a conversa, ate zero). O iframe e dimensionado em JS pra COBRIR
+     o palco em 16:9 (cover): preenche tudo, corta o minimo de lateral
+     ou de cima/baixo, sem barra preta morta e sem deformar.
+     CAUSA do encolhimento com teclado (print 00:04): regra antiga
+     body.mx-kbd .w2gStage { height: clamp(84px,26dvh,150px) } nunca
+     era resetada pelo editor, que so mexia em width/aspect-ratio.
+     Aqui height e explicito e vence qualquer regra antiga. */
+  :root { --mx-ed-stage-w: 100%; --mx-ed-stage-h: auto; --mx-ed-stage-ar: 16 / 9;
+          --mx-ed-stage-w-kbd: 100%; --mx-ed-stage-h-kbd: auto; --mx-ed-stage-ar-kbd: 16 / 9; }
+  /* tamanho proprio do estado com teclado (3.4v): ele modela o player
+     com o teclado aberto e esse tamanho fica guardado separado; fechar
+     volta pro tamanho sem teclado, abrir volta pro dele. Troca so por
+     CSS na classe mx-kbd — nenhum JS roda na animacao do teclado. */
+  body.mx-kbd.w2g-open:not(.stream) .w2gStage,
+  body.mx-link-focus.w2g-open:not(.stream) .w2gStage {
+    --pw: var(--mx-ed-stage-w-kbd);
+    height: var(--mx-ed-stage-h-kbd);
+    aspect-ratio: var(--mx-ed-stage-ar-kbd);
+  }
+  body.w2g-open:not(.stream) .w2gStage,
+  body.mx-kbd.w2g-open:not(.stream) .w2gStage,
+  body.mx-link-focus.w2g-open:not(.stream) .w2gStage {
+    --pw: var(--mx-ed-stage-w);
     width: var(--pw);
-    aspect-ratio: 16 / calc(9 * var(--mx-ed-stretchf));
+    height: var(--mx-ed-stage-h);
+    max-height: calc(100dvh - 104px);
+    aspect-ratio: var(--mx-ed-stage-ar);
+    flex: none; flex-shrink: 0;
     margin-left: calc((100% - var(--pw)) * var(--mx-ed-player-x) / 100);
     margin-right: 0; margin-top: 0;
   }
   body.w2g-open:not(.stream) .w2gStage #w2gPlayer,
-  body.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
+  body.w2g-open:not(.stream) .w2gStage #w2gWebFrame {
+    position: absolute; border: 0; background: #000;
+    transform: none; min-height: 0;
+  }
   body.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
-    width: calc(100% * var(--mx-ed-stretchf)); height: 100%;
-    left: 50%; right: auto; top: 0;
-    transform: translateX(-50%) scaleX(calc(1 / var(--mx-ed-stretchf)));
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; transform: none; background: #000;
   }
-  body.w2g-open:not(.stream) .w2gStage #w2gWebVideo { object-fit: fill; }
   body.w2g-open:not(.stream) .w2gStage #w2gThumb {
-    width: calc(100% * var(--mx-ed-stretchf)); left: 50%; right: auto;
-    transform: translateX(-50%) scaleX(calc(1 / var(--mx-ed-stretchf)));
+    position: absolute; inset: 0; width: auto; height: auto; transform: none;
   }
-  /* teclado aberto NAO encolhe o player (pedido dele): o video mantem o
-     tamanho ajustado e quem cede espaco e a conversa, que rola/encolhe.
-     Sem faixa menor automatica, nem no foco do link. */
-  /* Teclado aberto: player ACOMPANHA a visao — ele vive no topo do
-     fluxo flex de altura 100dvh (area visivel), a conversa cede ate
-     zero e o composer fica acima do teclado. Teto so fisico, aplicado
-     na LARGURA pra nunca achatar nem truncar: se palco+cabecalho+
-     composer nao cabem na area visivel, o palco estreita mantendo a
-     proporcao escolhida, inteiro na tela. */
-  body.mx-kbd.w2g-open:not(.stream) .w2gStage,
-  body.mx-link-focus.w2g-open:not(.stream) .w2gStage {
-    --mx-kbd-reserve: 112px;
-    --pw: min(var(--mx-ed-player-w),
-      calc((100dvh - var(--mx-kbd-reserve)) * 16 / (9 * var(--mx-ed-stretchf))));
-    width: var(--pw);
-    aspect-ratio: 16 / calc(9 * var(--mx-ed-stretchf));
-    max-height: none;
-    margin-left: calc((100% - var(--pw)) * var(--mx-ed-player-x) / 100);
-  }
-  body.mx-kbd.w2g-open:not(.stream):has(#replyBar.open) .w2gStage { --mx-kbd-reserve: 148px; }
-  body.mx-link-focus.w2g-open:not(.stream) .w2gStage { --mx-kbd-reserve: 160px; }
+  /* botao Controles fora do titulo do video: canto inferior do palco */
+  #w2gBarShow { top: auto; bottom: 8px; right: 8px; }
   @media (orientation: landscape) and (max-height: 560px) {
-    body.w2g-open:not(.stream) .w2gStage {
-      --pw: min(var(--mx-ed-player-w), calc(100dvh * 0.68 * 16 / (9 * var(--mx-ed-stretchf))));
-      width: var(--pw);
-      margin-left: calc((100% - var(--pw)) * var(--mx-ed-player-x) / 100);
-    }
-    body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-      --pw: min(var(--mx-ed-player-w),
-        calc((100dvh - var(--mx-kbd-reserve, 112px)) * 16 / (9 * var(--mx-ed-stretchf))));
-      width: var(--pw);
-      margin-left: calc((100% - var(--pw)) * var(--mx-ed-player-x) / 100);
-    }
     body.stream #streamChat { width: clamp(200px, var(--mx-ed-stream-chat), 42vw); }
     body.stream #w2gPane { right: clamp(200px, var(--mx-ed-stream-chat), 42vw); }
   }
@@ -13013,15 +13000,35 @@ window.__mxBack = function () {
     border-radius: 12px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.07);
     color: #fff; font-size: 13px; padding: 10px; }
   #mxEdIo.open { display: block; }
-  /* alcas de arrastar, so no modo de ajuste */
-  #mxEdStageHandle {
-    position: absolute; right: 0; bottom: 0; width: 44px; height: 44px; z-index: 30;
-    display: none; touch-action: none; cursor: nwse-resize;
-    background: linear-gradient(135deg, transparent 55%, rgba(0,149,246,.85) 56%);
-    border-bottom-right-radius: 6px;
+  /* alcas de redimensionar: bordas e cantos, so no modo de ajuste */
+  .mxEdHandle {
+    position: absolute; z-index: 30; display: none; touch-action: none;
+    background: rgba(0,149,246,.0);
   }
-  body.mx-adjusting.w2g-open:not(.stream) #mxEdStageHandle { display: block; }
-  body.mx-adjusting .w2gStage { outline: 2px dashed rgba(0,149,246,.8); outline-offset: -2px; }
+  .mxEdHandle::after {
+    content: ""; position: absolute; inset: 0; margin: auto;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #0095f6; border: 2px solid #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,.5);
+  }
+  .mxEdHandle[data-dir="n"], .mxEdHandle[data-dir="s"] {
+    left: 44px; right: 44px; height: 36px; cursor: ns-resize;
+  }
+  .mxEdHandle[data-dir="n"] { top: -6px; } .mxEdHandle[data-dir="s"] { bottom: -6px; }
+  .mxEdHandle[data-dir="e"], .mxEdHandle[data-dir="w"] {
+    top: 44px; bottom: 44px; width: 36px; cursor: ew-resize;
+  }
+  .mxEdHandle[data-dir="e"] { right: -6px; } .mxEdHandle[data-dir="w"] { left: -6px; }
+  .mxEdHandle[data-dir="ne"], .mxEdHandle[data-dir="nw"],
+  .mxEdHandle[data-dir="se"], .mxEdHandle[data-dir="sw"] { width: 48px; height: 48px; }
+  .mxEdHandle[data-dir="ne"] { top: -8px; right: -8px; cursor: nesw-resize; }
+  .mxEdHandle[data-dir="nw"] { top: -8px; left: -8px; cursor: nwse-resize; }
+  .mxEdHandle[data-dir="se"] { bottom: -8px; right: -8px; cursor: nwse-resize; }
+  .mxEdHandle[data-dir="sw"] { bottom: -8px; left: -8px; cursor: nesw-resize; }
+  .mxEdHandle[data-dir="n"]::after, .mxEdHandle[data-dir="s"]::after { width: 44px; height: 8px; border-radius: 99px; }
+  .mxEdHandle[data-dir="e"]::after, .mxEdHandle[data-dir="w"]::after { width: 8px; height: 44px; border-radius: 99px; }
+  body.mx-adjusting.w2g-open:not(.stream) .mxEdHandle { display: block; }
+  body.mx-adjusting .w2gStage { outline: 2px dashed rgba(0,149,246,.8); outline-offset: -2px; overflow: visible; }
   body.mx-adjusting header.dm .peerGroup { outline: 2px dashed rgba(0,149,246,.8); outline-offset: 2px; touch-action: pan-y; }
 </style>
 <script>
@@ -13030,7 +13037,12 @@ window.__mxBack = function () {
   var KEY = "mx-layout-live-v1";
   /* limites seguros: nenhum valor esconde composer/cabecalho nem trava a tela */
   var SPEC = {
-    playerStretch:{ min: 60,  max: 160, def: 100, unit: "%",  label: "Esticar player pra baixo", sec: "Player (YouTube / W2G)" },
+    playerW:      { min: 40,  max: 100, def: 100, unit: "%",  label: "Largura do player", sec: "Player (YouTube / W2G)" },
+    playerH:      { min: 120, max: 560, def: 232, unit: "px", label: "Altura do player" },
+    playerManual: { min: 0,   max: 1,   def: 0,   unit: "",   label: "", hidden: true },
+    playerWKbd:   { min: 40,  max: 100, def: 100, unit: "%",  label: "", hidden: true },
+    playerHKbd:   { min: 120, max: 560, def: 232, unit: "px", label: "", hidden: true },
+    playerManualKbd:{ min: 0, max: 1,   def: 0,   unit: "",   label: "", hidden: true },
     playerX:      { min: 0,   max: 100, def: 50,  unit: "%",  label: "Posição horizontal do player" },
     streamChat:   { min: 200, max: 360, def: 300, unit: "px", label: "Conversa no Stream (deitado)" },
     headX:        { min: -60, max: 60,  def: 0,   unit: "px", label: "Centro do nome no topo", sec: "Layout" },
@@ -13056,12 +13068,20 @@ window.__mxBack = function () {
   function sanitize(raw) {
     var o = defaults(); if (!raw || typeof raw !== "object") return o;
     for (var k in SPEC) if (raw[k] !== undefined) o[k] = clampVal(k, raw[k]);
-    /* migracao 3.2v: o numero antigo (corte lateral) vira esticamento;
-       <=100 nao muda nada, >100 mantem a intencao sem sair da tela */
-    if (raw.playerStretch === undefined && raw.playerScale !== undefined)
-      o.playerStretch = clampVal("playerStretch", raw.playerScale);
-    else if (raw.playerStretch === undefined && raw.playerW !== undefined && Number(raw.playerW) < 100)
-      o.playerStretch = clampVal("playerStretch", raw.playerW);
+    /* migracao 3.3v: o esticamento antigo vira tamanho manual
+       equivalente (largura sacrificada, altura maior) */
+    if (raw.playerManual === undefined && raw.playerStretch !== undefined) {
+      var sf = Math.min(160, Math.max(60, Number(raw.playerStretch) || 100)) / 100;
+      if (sf !== 1) {
+        o.playerManual = 1;
+        o.playerW = clampVal("playerW", (sf <= 1 ? sf : 1 / Math.sqrt(sf)) * 100);
+        o.playerH = clampVal("playerH", 232 * (sf <= 1 ? sf : Math.sqrt(sf)));
+      }
+    }
+    if (raw.playerManualKbd === undefined) {
+      o.playerWKbd = o.playerW; o.playerHKbd = o.playerH;
+      o.playerManualKbd = o.playerManual;
+    }
     return o;
   }
   function load() {
@@ -13084,29 +13104,84 @@ window.__mxBack = function () {
     if (typeof applyChatLayout === "function") { try { applyChatLayout(); } catch (e) {} }
   }
   var chatRaf = 0;
+  function fitPlayer() {
+    /* iframe cobre o palco em 16:9: preenche sem barra preta, corta o
+       minimo possivel. Roda no boot, no arrasto e quando o palco muda
+       de tamanho (abrir W2G, girar) — nunca por evento de teclado,
+       porque o palco nao muda com o teclado. */
+    var stage = document.querySelector(".w2gStage");
+    if (!stage) return;
+    if (document.body.classList.contains("stream")) {
+      ["w2gPlayer", "w2gWebFrame"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.removeAttribute("style");
+      });
+      return;
+    }
+    var W = stage.clientWidth, H = stage.clientHeight;
+    if (!W || !H) return;
+    var scale = Math.max(W / 16, H / 9);
+    var iw = Math.ceil(16 * scale), ih = Math.ceil(9 * scale);
+    ["w2gPlayer", "w2gWebFrame"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.style.width = iw + "px"; el.style.height = ih + "px";
+      el.style.left = Math.round((W - iw) / 2) + "px";
+      el.style.top = Math.round((H - ih) / 2) + "px";
+      el.style.right = "auto"; el.style.bottom = "auto";
+    });
+  }
+  var fitRaf = 0;
+  function queueFit() {
+    if (fitRaf) return;
+    fitRaf = requestAnimationFrame(function () { fitRaf = 0; fitPlayer(); });
+  }
   function apply() {
     var r = document.documentElement.style;
-    var sf = state.playerStretch / 100;
-    r.setProperty("--mx-ed-player-w",
-      (sf <= 1 ? sf * 100 : 100 / Math.sqrt(sf)).toFixed(3) + "%");
-    r.setProperty("--mx-ed-stretchf", String(Math.max(1, sf)));
+    r.setProperty("--mx-ed-stage-w", state.playerW + "%");
+    r.setProperty("--mx-ed-stage-h", state.playerManual ? state.playerH + "px" : "auto");
+    r.setProperty("--mx-ed-stage-ar", state.playerManual ? "auto" : "16 / 9");
+    r.setProperty("--mx-ed-stage-w-kbd", state.playerWKbd + "%");
+    r.setProperty("--mx-ed-stage-h-kbd", state.playerManualKbd ? state.playerHKbd + "px" : "auto");
+    r.setProperty("--mx-ed-stage-ar-kbd", state.playerManualKbd ? "auto" : "16 / 9");
     r.setProperty("--mx-ed-player-x", String(state.playerX));
     r.setProperty("--mx-ed-stream-chat", state.streamChat + "px");
     r.setProperty("--mx-ed-head-x", state.headX + "px");
     r.setProperty("--mx-ed-head-h", state.headH + "px");
     r.setProperty("--mx-ed-head-icon", state.headIcon + "px");
     r.setProperty("--mx-ed-composer-icon", state.composerIcon + "px");
+    queueFit();
     if (!chatRaf) chatRaf = requestAnimationFrame(function () { chatRaf = 0; syncChatFields(); });
   }
+  function kbdState() {
+    return document.body.classList.contains("mx-kbd") ||
+           document.body.classList.contains("mx-link-focus");
+  }
   function refreshPanel() {
+    var kbd = kbdState();
     for (var k in SPEC) {
-      if (inputs[k]) inputs[k].value = state[k];
-      if (values[k]) values[k].textContent = state[k] + SPEC[k].unit;
+      if (!inputs[k]) continue;
+      var v = k === "playerW" ? (kbd ? state.playerWKbd : state.playerW)
+            : k === "playerH" ? (kbd ? state.playerHKbd : state.playerH)
+            : state[k];
+      inputs[k].value = v;
+      if (values[k]) values[k].textContent = v + SPEC[k].unit;
     }
+    var tag = document.getElementById("mxEdStateTag");
+    if (tag) tag.textContent = kbd
+      ? "⌨️ Ajustando o player COM teclado aberto (tamanho próprio desse estado)"
+      : "Ajustando o player SEM teclado (abre o teclado pra modelar o outro estado)";
     if (undoBtn) undoBtn.disabled = !undoStack.length;
   }
   function setVal(k, v, saveNow) {
     state[k] = clampVal(k, v);
+    if (k === "playerW" || k === "playerH") {
+      if (kbdState()) {
+        state.playerManualKbd = 1;
+        if (k === "playerW") state.playerWKbd = state[k];
+        else state.playerHKbd = state[k];
+      } else state.playerManual = 1;
+    }
     apply(); refreshPanel();
     if (saveNow) save();
   }
@@ -13125,17 +13200,18 @@ window.__mxBack = function () {
       '<button type="button" id="mxEdDock">Mover p/ cima</button>' +
       '<button type="button" id="mxEdCollapse">Recolher</button>' +
       '<button type="button" id="mxEdClose">Fechar</button></div>' +
-      '<div class="mxEdBody">';
+      '<div class="mxEdBody"><p class="mxEdHint" id="mxEdStateTag" style="font-weight:700;color:#7dd3fc"></p>';
     for (var k in SPEC) {
       var s = SPEC[k];
+      if (s.hidden) continue;
       if (s.sec) html += '<div class="mxEdSec">' + s.sec + '</div>';
       html += '<div class="mxEdRow"><label><span>' + s.label + '</span><b id="mxEdV-' + k + '"></b></label>' +
         '<input type="range" id="mxEdR-' + k + '" min="' + s.min + '" max="' + s.max + '" step="1" value="' + state[k] + '"></div>';
     }
     html += '<p class="mxEdHint">Mexeu, mudou na hora — com a conversa e o vídeo visíveis atrás. ' +
       'Pra descer a lista, arrasta na vertical em qualquer lugar — o controle só muda arrastando pro lado. ' +
-      '<b>Esticar player pra baixo</b>: 100% é o normal; abaixo encolhe inteiro; acima o player estica pra baixo e estreita — vídeo inteiro na tela, sem faixa preta, mas a imagem deforma um pouco. ' +
-      'Com o painel aberto dá pra <b>arrastar o canto azul do player</b> pra redimensionar e ' +
+      '<b>Player na mão</b>: puxa as <b>bordas e cantos azuis</b> do player pra cima, baixo e lados — largura e altura do seu jeito, vídeo preenchendo sem barra preta. Abrir o teclado <b>não encolhe</b> o player. ' +
+      'Os sliders de largura/altura fazem o mesmo pelo painel. Dá pra ' +
       '<b>arrastar o nome no topo</b> pros lados. Fica salvo só neste aparelho; o padrão da outra pessoa não muda.</p>' +
       '<textarea id="mxEdIo" placeholder="Cole aqui os ajustes copiados de outro aparelho"></textarea></div>' +
       '<div class="mxEdFoot">' +
@@ -13238,30 +13314,58 @@ window.__mxBack = function () {
 
   function ensureStageHandle() {
     var stage = document.querySelector(".w2gStage");
-    if (!stage || document.getElementById("mxEdStageHandle")) return;
-    var h = document.createElement("div");
-    h.id = "mxEdStageHandle";
-    h.title = "Arrastar pra baixo estica o player";
-    stage.appendChild(h);
-    var drag = null;
-    h.addEventListener("pointerdown", function (e) {
-      e.preventDefault(); e.stopPropagation();
-      drag = { x: e.clientX, y: e.clientY, scale: state.playerStretch, before: JSON.stringify(state) };
-      h.setPointerCapture(e.pointerId);
+    if (!stage || stage.querySelector(".mxEdHandle")) return;
+    ["n", "s", "e", "w", "ne", "nw", "se", "sw"].forEach(function (dir) {
+      var h = document.createElement("div");
+      h.className = "mxEdHandle";
+      h.dataset.dir = dir;
+      h.title = "Puxar pra redimensionar o player";
+      stage.appendChild(h);
+      var drag = null;
+      h.addEventListener("pointerdown", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        var rect = stage.getBoundingClientRect();
+        var pane = stage.parentElement.getBoundingClientRect();
+        drag = {
+          x: e.clientX, y: e.clientY, before: JSON.stringify(state),
+          wPx: rect.width, hPx: rect.height, paneW: pane.width || rect.width,
+          playerX: state.playerX
+        };
+        try { h.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      h.addEventListener("pointermove", function (e) {
+        if (!drag) return;
+        var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        var wPx = drag.wPx, hPx = drag.hPx;
+        if (dir.indexOf("e") >= 0) wPx = drag.wPx + dx;
+        if (dir.indexOf("w") >= 0) wPx = drag.wPx - dx;
+        if (dir.indexOf("s") >= 0) hPx = drag.hPx + dy;
+        if (dir.indexOf("n") >= 0) hPx = drag.hPx - dy;
+        if (kbdState()) {
+          state.playerManualKbd = 1;
+          state.playerWKbd = clampVal("playerWKbd", wPx / drag.paneW * 100);
+          state.playerHKbd = clampVal("playerHKbd", hPx);
+        } else {
+          state.playerManual = 1;
+          state.playerW = clampVal("playerW", wPx / drag.paneW * 100);
+          state.playerH = clampVal("playerH", hPx);
+        }
+        apply(); refreshPanel();
+      });
+      function end() {
+        if (!drag) return;
+        if (drag.before !== JSON.stringify(state)) pushUndo(drag.before);
+        drag = null; save(); refreshPanel();
+      }
+      h.addEventListener("pointerup", end);
+      h.addEventListener("pointercancel", end);
     });
-    h.addEventListener("pointermove", function (e) {
-      if (!drag) return;
-      state.playerStretch = clampVal("playerStretch",
-        drag.scale + (e.clientY - drag.y) * 0.35);
-      apply(); refreshPanel();
-    });
-    function end() {
-      if (!drag) return;
-      if (drag.before !== JSON.stringify(state)) pushUndo(drag.before);
-      drag = null; save(); refreshPanel();
+    if (window.ResizeObserver && !stage.dataset.mxFitObs) {
+      stage.dataset.mxFitObs = "1";
+      new ResizeObserver(queueFit).observe(stage);
+      /* YT.Player troca o div por iframe: refaz o cover no elemento novo */
+      new MutationObserver(queueFit).observe(stage, { childList: true });
     }
-    h.addEventListener("pointerup", end);
-    h.addEventListener("pointercancel", end);
   }
 
   function ensureHeadDrag() {
@@ -13310,7 +13414,7 @@ window.__mxBack = function () {
   window.__mxLayoutLive = {
     SPEC: SPEC, defaults: defaults, sanitize: sanitize, clampVal: clampVal, gestureKind: gestureKind,
     get: function () { return JSON.parse(JSON.stringify(state)); },
-    open: openPanel, close: closePanel,
+    open: openPanel, close: closePanel, fitPlayer: fitPlayer,
     isOpen: function () { return !!(panel && panel.classList.contains("open")); }
   };
 
@@ -13336,6 +13440,14 @@ window.__mxBack = function () {
   };
 
   /* boot: valores salvos viram CSS uma vez; padrao nao muda nada */
+  ensureStageHandle();
+  if (window.MutationObserver) {
+    var lastKbdTag = kbdState();
+    new MutationObserver(function () {
+      var now = kbdState();
+      if (now !== lastKbdTag) { lastKbdTag = now; refreshPanel(); queueFit(); }
+    }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  }
   apply();
 })();
 </script>
