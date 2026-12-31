@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="15">
+<meta name="mx-version" content="16">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -8022,7 +8022,7 @@ if (typeof module !== "undefined" && module.exports) {
     body.w2g-open:not(.stream) .w2gStage #w2gWebVideo { object-fit: contain; }
   }
 </style>
-<!-- ===== Chat: Enter fecha o teclado e desce + botão "descer tudo" ===== -->
+<!-- ===== Chat: Enter envia com teclado aberto e desce + botão "descer tudo" ===== -->
 <style>
   #mxScrollDown {
     position: fixed; z-index: 9; width: 44px; height: 44px; padding: 0;
@@ -8043,8 +8043,10 @@ if (typeof module !== "undefined" && module.exports) {
   #mxScrollDown .mxBadge.on { display: grid; }
 </style>
 <script>
-/* Enter (físico ou virtual) envia, fecha o teclado e desce até a última
-   mensagem; botão flutuante de descer quando ele rola pra cima no chat. */
+/* Enter (fisico ou virtual) envia MANTENDO o teclado aberto e desce ate
+   a ultima mensagem; botao flutuante de descer quando rola pra cima.
+   Antes o Enter chamava blur() pra fechar o teclado e a guarda de foco
+   devolvia o foco: teclado descia e subia, visao fora das mensagens. */
 (function () {
   if (window.__mxChatScrollFix) return;
   window.__mxChatScrollFix = true;
@@ -8160,7 +8162,7 @@ if (typeof module !== "undefined" && module.exports) {
     } catch (e) {}
   }
 
-  /* ---------- Enter envia, fecha o teclado e desce ---------- */
+  /* ---------- Enter envia, teclado fica, visao ancora no fim ---------- */
   var enterEm = 0;
   input.addEventListener("keydown", function (e) {
     if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
@@ -8179,9 +8181,9 @@ if (typeof module !== "undefined" && module.exports) {
     var desce = function () { msgs.scrollTop = msgs.scrollHeight; atualizar(); };
     desce();
     if (window.requestAnimationFrame) requestAnimationFrame(desce);
-    /* o teclado fechando muda a altura visível: confirma a descida depois
-       do resize, sem puxar de novo se ele rolar pra cima nesse meio-tempo */
-    [120, 420].forEach(function (ms) { timersForca.push(setTimeout(desce, ms)); });
+    /* teclado estavel (sem resize): confirma a descida quando a altura
+       da mensagem nova assenta, sem brigar se ele rolar pra cima */
+    [60, 180].forEach(function (ms) { timersForca.push(setTimeout(desce, ms)); });
   }
   var submitAnterior = form.onsubmit;
   form.onsubmit = function (e) {
@@ -8189,11 +8191,13 @@ if (typeof module !== "undefined" && module.exports) {
     var viaEnter = enterEm > 0 && (Date.now() - enterEm) < 1000;
     enterEm = 0;
     var r = submitAnterior ? submitAnterior.call(this, e) : undefined;
-    /* só fecha o teclado se o Enter realmente enviou (campo esvaziou):
-       Enter vazio, botão de enviar e envios programáticos (menu ✨ da Nyx)
-       mantêm o comportamento atual */
+    /* Enter que enviou (campo esvaziou): foco e teclado FICAM onde
+       estao — nada de blur. So garante o foco se algo roubou no envio
+       e ancora a visao na mensagem que acabou de mandar. */
     if (viaEnter && antes.trim() && !(input.value || "").trim()) {
-      try { input.blur(); } catch (err) {}
+      if (document.activeElement !== input) {
+        try { input.focus({ preventScroll: true }); } catch (err) { try { input.focus(); } catch (e2) {} }
+      }
       descerForcado();
     }
     return r;
@@ -12603,6 +12607,47 @@ if (typeof module !== "undefined" && module.exports) {
     body.stream #streamChat .footerRow { padding: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
     #mxVersionBadge { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
   }
+
+  /* ===== 2.6v: identidade no centro REAL da tela =====
+     Antes a pilula ocupava o espaco que sobrava entre voltar (1 botao)
+     e telefone/video (2 botoes): o centro dela ficava deslocado pra
+     esquerda do centro da tela (referencia dele: barra de notificacao).
+     Agora a pilula sai do fluxo e ancora em 50% da largura total do
+     cabecalho; largura pelo conteudo, com teto que nao encosta nos
+     botoes da direita (reserva espelhada dos dois lados). Nome/status
+     longos truncam com reticencias sem empurrar o bloco do centro.
+     Voltar empurra telefone/video pra direita; botoes acima da pilula. */
+  header.dm { min-height: calc(68px + env(safe-area-inset-top, 0px)); }
+  header.dm .back { margin-right: auto; }
+  header.dm .back, header.dm .icon { position: relative; z-index: 2; }
+  header.dm .peerGroup {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    width: max-content; max-width: calc(100% - 504px);
+    flex: none; z-index: 1;
+  }
+  header.dm .peerInfo { min-width: 0; }
+  @media (max-width: 640px) {
+    /* direita: telefone+video (2x40 + gap + padding = 94px de reserva) */
+    header.dm .peerGroup { max-width: calc(100% - 188px); }
+  }
+  body.w2g-open header.dm { min-height: calc(42px + env(safe-area-inset-top, 0px)); }
+  body.w2g-open header.dm .peerGroup {
+    top: calc(4px + env(safe-area-inset-top, 0px));
+    max-width: calc(100% - 384px);
+  }
+  @media (max-width: 640px) {
+    body.w2g-open header.dm .peerGroup { max-width: calc(100% - 156px); }
+  }
+  @media (orientation: landscape) and (max-height: 560px) {
+    header.dm { min-height: calc(48px + env(safe-area-inset-top, 0px)); }
+    header.dm .peerGroup {
+      top: calc(4px + env(safe-area-inset-top, 0px));
+      max-width: calc(100% - 440px);
+    }
+    body.w2g-open header.dm { min-height: calc(48px + env(safe-area-inset-top, 0px)); }
+    body.w2g-open header.dm .peerGroup { max-width: calc(100% - 440px); }
+  }
 </style>
 <!-- ===== Selo de versão no cantinho (mx 12 -> 2.2v) ===== -->
 <style>
@@ -12747,6 +12792,81 @@ if (typeof module !== "undefined" && module.exports) {
     bar.appendChild(swap);
   }
 })();
+</script>
+<script>
+/* ===== Voltar em camadas (2.6v) =====
+   A casca APK pergunta aqui antes de minimizar: cada voltar fecha UMA
+   camada — folha/menu aberto, teclado, Stream, conversa pra lista — e
+   so na tela inicial devolve "" (ai a casca minimiza, sem matar nada).
+   No navegador nada muda: quem chama e so a casca. */
+window.__mxBack = function () {
+  try {
+    var ae = document.activeElement;
+    var digitando = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable);
+    /* folha do W2G e painel de fundo vivem fora da pilha de camadas */
+    var sheet = document.getElementById("mxW2gSheet");
+    if (sheet && sheet.classList.contains("open")) {
+      sheet.classList.remove("open");
+      if (digitando) ae.blur();
+      return "folha";
+    }
+    var panel = document.getElementById("panel");
+    if (panel && panel.classList.contains("open") && !panel.closest("#profileScreen")) {
+      panel.classList.remove("open");
+      return "fundo";
+    }
+    var fs = document.getElementById("fStickerMenu");
+    if (fs && fs.classList.contains("open")) {
+      fs.classList.remove("open");
+      var bd = document.getElementById("fStickerBackdrop");
+      if (bd) bd.classList.remove("open");
+      return "menu";
+    }
+    var nyx = document.getElementById("nyxMenu");
+    if (nyx && nyx.classList.contains("open")) { nyx.classList.remove("open"); return "menu"; }
+    /* pilha oficial: menu +, figurinhas, perfil, ajustes, folha da conta,
+       lightbox, jogo, efeitos, Stream... fecha so a de cima */
+    if (typeof layers !== "undefined" && layers.length) {
+      closeLayer(layers[layers.length - 1]);
+      return "camada";
+    }
+    if (document.body.classList.contains("stream")) {
+      var sb = document.getElementById("streamBtn");
+      if (sb) { sb.click(); return "stream"; }
+    }
+    /* teclado aberto: voltar abaixa o teclado, nao sai da conversa */
+    if (digitando && document.body.classList.contains("mx-kbd")) {
+      ae.blur();
+      return "teclado";
+    }
+    var reply = document.getElementById("replyBar");
+    if (reply && reply.classList.contains("open") && typeof clearReply === "function") {
+      clearReply();
+      return "resposta";
+    }
+    /* lobby (nova conversa / criar / entrar): volta uma pagina ou pra lista;
+       tela de convite/conta e inicial — nao fecha, a casca minimiza */
+    var lobby = document.getElementById("lobby");
+    if (lobby && getComputedStyle(lobby).display !== "none") {
+      var conta = lobby.querySelector('[data-page="convite"]:not([hidden]), [data-page="conta"]:not([hidden])');
+      if (conta) return "";
+      var lb = document.getElementById("lbBack");
+      if (lb && !lb.hidden) { lb.click(); return "lobby"; }
+      var lc = document.getElementById("lobbyClose");
+      if (lc) { lc.click(); return "lista"; }
+      return "";
+    }
+    /* chamada aberta: voltar nao encerra — devolve "" e a casca minimiza */
+    var call = document.getElementById("mxCall");
+    if (call && call.classList.contains("open")) return "";
+    /* lista de conversas = tela inicial: "" minimiza */
+    var list = document.getElementById("chatList");
+    if (list && list.classList.contains("open")) return "";
+    /* dentro de uma conversa: voltar pra lista, nunca sair de tudo */
+    if (typeof openChatList === "function") { openChatList(); return "lista"; }
+  } catch (e) {}
+  return "";
+};
 </script>
 </body>
 </html>
