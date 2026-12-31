@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="24">
+<meta name="mx-version" content="25">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -56,7 +56,7 @@
    comecinho via Range) e recarrega uma vez se houver versão nova.
    Preserva ?convite=/?sala= e a sessão salva; offline, não faz nada. */
 (function () {
-  var MX_VERSION = "4";
+  var MX_VERSION = "25"; /* TEM que ser igual ao meta mx-version */
   window.__mxVersion = MX_VERSION;
   var lastCheck = 0, checking = false;
   try { /* limpa os parâmetros anti-cache da URL sem tocar nos demais */
@@ -132,10 +132,9 @@
       location.reload();
     });
   }
-  window.addEventListener("load", function () { setTimeout(checkVersion, 1500); });
   document.addEventListener("DOMContentLoaded", function () { setTimeout(checkVersion, 50); });
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && Date.now() - lastCheck > 10 * 60 * 1000) checkVersion();
+    if (!document.hidden && Date.now() - lastCheck > 30 * 60 * 1000) checkVersion();
   });
   window.addEventListener("pageshow", function (e) {
     if (e.persisted) { lastCheck = 0; checkVersion(); } /* aba restaurada do bfcache */
@@ -1496,6 +1495,9 @@ try {
     var convite = q.get("convite");
     var sess = localStorage.getItem("mxacc-session");
     if (convite) sessionStorage.removeItem("mxacc-fallback");
+    /* link ?sala= é pedido explícito da sala antiga: entra nela sem tocar
+       na sessão da conta (volta pelo botão "Entrar na minha conta") */
+    if (q.get("sala") && !convite) sessionStorage.setItem("mxacc-fallback", "1");
     var fallback = sessionStorage.getItem("mxacc-fallback") === "1" && !convite;
     if ((sess || convite) && !fallback) {
       window.__mxAccIntent = true;
@@ -1503,11 +1505,6 @@ try {
       if (room && !localStorage.getItem("mxacc-stashed-room"))
         localStorage.setItem("mxacc-stashed-room", room);
       localStorage.removeItem("conversa-session-v1");
-      if (q.has("sala")) {
-        q.delete("sala");
-        history.replaceState(null, "", location.pathname +
-          (q.toString() ? "?" + q.toString() : "") + location.hash);
-      }
     }
   } catch (e) {}
 })();
@@ -2103,7 +2100,6 @@ $("createBtn").onclick = () => {
   }
   $("customCodeInput").value = code;
   setStatusText("Aguardando a outra pessoa...");
-  setHeader(myName, myAvatar, "Código: " + code);
   const shareUrl = `${location.origin}${location.pathname}?sala=${code}`;
   $("codeBox").innerHTML = 'Seu código:<br><b style="font-size:28px;text-transform:lowercase">' + code + '</b><br><small style="color:#888;letter-spacing:0">Manda o link pra sua amiga entrar</small><br><button type="button" id="copyShareBtn" style="margin-top:8px;width:100%;background:#2a3742">Copiar link da sala</button>';
   const copyBtn = $("copyShareBtn");
@@ -2117,17 +2113,19 @@ $("createBtn").onclick = () => {
       }
     };
   }
+  $("codeBox").hidden = false;
   try { localStorage.removeItem("conversa-guest-" + code); } catch (e) {}
   startHost(code);
   $("codeInput").value = "";
   $("lobby").style.display = "none";
-  openChatList();
+  openChat("room");
+  setHeader("Sala " + code, null, "Código: " + code + " · aguardando a outra pessoa");
   $("peerSub").style.cursor = "pointer";
   $("peerSub").onclick = async () => {
     try { await navigator.clipboard.writeText(shareUrl); toast("Link copiado ✅"); }
     catch (e) { prompt("Copie o link da sala:", shareUrl); }
   };
-  toast("Sala criada! Toca no código aqui em cima pra copiar o link.");
+  toast("Sala criada: " + code + " — toca no código aqui em cima pra copiar o link.");
 };
 
 /* ===== LINK DE ENTRADA ALEATÓRIO ===== */
@@ -3959,7 +3957,7 @@ $("msgInput").addEventListener("blur", () => setTimeout(closeMentionMenu, 160));
 let typingTimer = null, lastTypingSent = 0;
 $("msgInput").addEventListener("input", () => {
   const now = Date.now();
-  if (now - lastTypingSent > 1500) { send({ type: "typing", name: myName }); lastTypingSent = now; }
+  if (now - lastTypingSent > 4000) { send({ type: "typing", name: myName }); lastTypingSent = now; }
 });
 function hideTyping() { clearTimeout(typingTimer); const b = $("typing"); b.textContent = ""; delete b.dataset.who; }
 function showTyping(name, privado) {
@@ -3984,7 +3982,7 @@ function showTyping(name, privado) {
   if (estavaNoFim && typeof scrollToEnd === "function")
     requestAnimationFrame(scrollToEnd);
   clearTimeout(typingTimer);
-  typingTimer = setTimeout(hideTyping, 2500);
+  typingTimer = setTimeout(hideTyping, 5000);
 }
 
 /* ===== EFEITOS ===== */
@@ -8250,6 +8248,10 @@ if (typeof module !== "undefined" && module.exports) {
   }
   function setSub(t) {
     try {
+      /* anfitrião esperando: o código da sala fica visível no topo */
+      if (typeof isHost !== "undefined" && isHost && typeof roomCode !== "undefined" && roomCode &&
+          !(curConn() && curConn().open) && /^(Aguardando|Reconectando)/.test(t))
+        t = "Código: " + roomCode + " · " + t.charAt(0).toLowerCase() + t.slice(1);
       var s = document.getElementById("peerSub");
       if (s && typeof currentChatKey !== "undefined" && currentChatKey === "room") s.textContent = t;
       if (typeof setStatusText === "function") setStatusText(t);
@@ -10659,6 +10661,12 @@ if (typeof module !== "undefined" && module.exports) {
   #mxPushBar .mxPushGo { background: #3797f0; color: #fff; border: 0; border-radius: 999px;
     padding: 8px 14px; font-weight: 600; font-size: 13.5px; flex-shrink: 0; }
   #mxPushBar .mxPushX { background: none; border: 0; color: #8a9aa8; font-size: 16px; padding: 4px; flex-shrink: 0; }
+  #mxQuotaBar { display: none; align-items: center; gap: 10px; margin: 0 10px 8px; padding: 10px 12px;
+    background: rgba(66,52,42,.95); border: 1px solid #5a4632; border-radius: 16px; color: #f3e2cf; font-size: 13.5px; }
+  #mxQuotaBar.open { display: flex; }
+  #mxQuotaBar span { flex: 1; line-height: 1.35; }
+  #mxQuotaBar button { background: #3797f0; color: #fff; border: 0; border-radius: 999px;
+    padding: 8px 14px; font-weight: 600; font-size: 13.5px; flex-shrink: 0; }
   #mxSheet { display: none; position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.7);
     align-items: flex-end; justify-content: center; }
   #mxSheet.open { display: flex; }
@@ -10742,6 +10750,60 @@ if (typeof module !== "undefined" && module.exports) {
   var bgFrameBuf = { value: null, timer: null, lastSent: 0 };
   var profileSyncTimer = null;
   var historyLoaded = false, catchUpAt = 0;
+  /* correio fora do ar (cota/503/rede): sessão e fila ficam, tentativas
+     espaçam (backoff longo) e o aviso aparece — nada de pedir convite */
+  var serverDownUntil = 0, serverDownTries = 0, serverDownKind = "";
+  var wsOpenedAt = 0, lastContactsAt = 0, lastFocusSent = null;
+  function isQuotaErr(e) {
+    if (!e) return false;
+    if (e.status === 429 || e.status === 503) return true;
+    return /quota|limit|exceed|cota|too many/i.test(String(e.code || "") + " " + String(e.message || ""));
+  }
+  function isTempErr(e) { /* temporário: nunca derruba sessão */
+    return !e || !e.status || e.status === 408 || e.status === 429 || e.status >= 500;
+  }
+  function noteServerDown(kind) {
+    serverDownKind = kind || serverDownKind || "rede";
+    serverDownTries++;
+    var wait = Math.min(30 * 60 * 1000, 60 * 1000 * Math.pow(2, serverDownTries - 1));
+    serverDownUntil = nowMs() + wait + Math.random() * 15000; /* jitter */
+    showQuotaBar();
+  }
+  function noteServerUp() {
+    if (!serverDownUntil && !serverDownTries) return;
+    serverDownUntil = 0; serverDownTries = 0; serverDownKind = "";
+    hideQuotaBar();
+  }
+  function serverDown() { return nowMs() < serverDownUntil; }
+  function showQuotaBar() {
+    var bar = $("mxQuotaBar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "mxQuotaBar";
+      bar.innerHTML = "<span></span><button type=\"button\">Sala antiga</button>";
+      bar.querySelector("button").onclick = function () { goRoomMode(null); };
+      var footer = document.querySelector(".footerRow");
+      if (footer && footer.parentNode) footer.parentNode.insertBefore(bar, footer);
+      else document.body.appendChild(bar);
+    }
+    bar.querySelector("span").textContent = serverDownKind === "cota"
+      ? "Correio no limite hoje — suas mensagens ficam guardadas aqui e são enviadas quando voltar. Pra conversar agora, usa a sala antiga."
+      : "Sem falar com o correio agora — suas mensagens ficam guardadas aqui e são enviadas quando voltar. Pra conversar agora, usa a sala antiga.";
+    bar.classList.add("open");
+  }
+  function hideQuotaBar() {
+    var bar = $("mxQuotaBar");
+    if (bar) bar.classList.remove("open");
+  }
+  /* sala antiga sem perder a conta: fallback + recarrega (PeerJS volta a
+     valer); a intenção (criar/entrar + código) executa sozinha ao voltar */
+  function goRoomMode(intent) {
+    try {
+      sessionStorage.setItem("mxacc-fallback", "1");
+      if (intent) sessionStorage.setItem("mxacc-room-intent", JSON.stringify(intent));
+    } catch (e) {}
+    location.reload();
+  }
 
   function $(id) { return document.getElementById(id); }
   function nowMs() { return Date.now(); }
@@ -10772,15 +10834,20 @@ if (typeof module !== "undefined" && module.exports) {
       method: opts.method || "GET",
       headers: headers,
       body: opts.body ? JSON.stringify(opts.body) : undefined
-    }).then(function (res) {
+    }).catch(function (e) { noteServerDown("rede"); throw e; })
+    .then(function (res) {
       return res.text().then(function (txt) {
         var data = null;
         try { data = txt ? JSON.parse(txt) : null; } catch (e) {}
         if (!res.ok) {
           var err = new Error((data && (data.message || data.error)) || ("Erro " + res.status));
           err.status = res.status;
+          err.code = (data && data.error) || "";
+          if (isQuotaErr(err)) noteServerDown("cota");
+          else if (err.status >= 500) noteServerDown("rede");
           throw err;
         }
+        noteServerUp();
         return data;
       });
     });
@@ -10863,6 +10930,22 @@ if (typeof module !== "undefined" && module.exports) {
     return n;
   }
   function queueFrame(frame) {
+    /* recibo/fundo repetido substitui o anterior ainda não confirmado:
+       visto de 50 mensagens vira 1 envelope, não 50 */
+    var pt = frame.payload && frame.payload.type;
+    if (pt === "receipt" || pt === "bg" || pt === "bgframe") {
+      pending.forEach(function (old, cid) {
+        if (sentOnThisSocket.has(cid)) return;
+        var ot = old.payload && old.payload.type;
+        if (pt === "receipt" && ot === "receipt" && !!old.payload.read === !!frame.payload.read) {
+          frame.payload.ids = Array.from(new Set(
+            (old.payload.ids || []).concat(frame.payload.ids || [])));
+          pendingBytes -= frameBytes(old); pending.delete(cid);
+        } else if (pt !== "receipt" && (ot === "bg" || ot === "bgframe")) {
+          pendingBytes -= frameBytes(old); pending.delete(cid);
+        }
+      });
+    }
     var bytes = frameBytes(frame);
     if (pending.has(frame.clientId)) pendingBytes -= frameBytes(pending.get(frame.clientId));
     pending.set(frame.clientId, frame);
@@ -10967,7 +11050,7 @@ if (typeof module !== "undefined" && module.exports) {
     (payload.read ? receiptBuf.read : receiptBuf.unread).push.apply(
       payload.read ? receiptBuf.read : receiptBuf.unread, ids);
     clearTimeout(receiptBuf.timer);
-    receiptBuf.timer = setTimeout(flushReceipts, 600);
+    receiptBuf.timer = setTimeout(flushReceipts, 2500);
   }
   function flushReceipts() {
     ["read", "unread"].forEach(function (k) {
@@ -10981,7 +11064,7 @@ if (typeof module !== "undefined" && module.exports) {
   function routeBgFrame(payload) {
     bgFrameBuf.value = payload;
     var t = nowMs();
-    if (t - bgFrameBuf.lastSent > 150) {
+    if (t - bgFrameBuf.lastSent > 400) {
       bgFrameBuf.lastSent = t;
       sendEnvelope(payload, "ephemeral", null);
     }
@@ -11161,10 +11244,10 @@ if (typeof module !== "undefined" && module.exports) {
       })) return;
     }
     if (payload.type === "typing") {
-      typingUntil = nowMs() + 2600;
+      typingUntil = nowMs() + 5000;
       applyPresence();
       clearTimeout(typingTimer);
-      typingTimer = setTimeout(applyPresence, 2700);
+      typingTimer = setTimeout(applyPresence, 5100);
       /* segue pro handleData: os pontinhos de digitando são do app */
     }
     if (fromMe) return renderOwn(payload);
@@ -11240,18 +11323,33 @@ if (typeof module !== "undefined" && module.exports) {
 
   /* histórico do servidor: replay só do que não está neste aparelho,
      sem som/toast de mensagem velha e sem enxurrada de recibos */
-  function loadHistory() {
-    if (!contact) return Promise.resolve();
+  function historyFreshMs() {
+    try { return Number(localStorage.getItem("mxacc-history-at") || 0); } catch (e) { return 0; }
+  }
+  /* Só o delta: página de 100 e para assim que uma página inteira já está
+     neste aparelho (antes: até 5x200 a cada abertura/reconexão, e cada
+     página varre a conversa toda no servidor). Aparelho novo: as páginas
+     vêm novas e ele segue paginando até o teto. */
+  function loadHistory(force) {
+    if (!contact || serverDown()) return Promise.resolve();
+    if (!force && historyLoaded && nowMs() - historyFreshMs() < 10 * 60 * 1000)
+      return Promise.resolve();
     var collected = [], beforeSeq = null, pages = 0;
     function page() {
-      var q = "/api/envelopes?with=" + encodeURIComponent(contact.id) + "&limit=200" +
+      var q = "/api/envelopes?with=" + encodeURIComponent(contact.id) + "&limit=100" +
         (beforeSeq != null ? "&beforeSeq=" + encodeURIComponent(beforeSeq) : "");
       return api(q).then(function (data) {
         var envs = (data && data.envelopes) || [];
         collected = envs.concat(collected);
         beforeSeq = data && data.nextBeforeSeq;
         pages++;
-        if (beforeSeq != null && envs.length && pages < 5) return page();
+        var comId = envs.filter(function (e) {
+          return e && e.payload && e.payload.id && e.payload.type !== "mx-part";
+        });
+        var tudoLocal = comId.length > 0 && comId.every(function (e) {
+          return alreadyLocal(e.payload);
+        });
+        if (!tudoLocal && beforeSeq != null && envs.length && pages < 10) return page();
       });
     }
     return page().then(async function () {
@@ -11293,13 +11391,15 @@ if (typeof module !== "undefined" && module.exports) {
       if (typeof renderChatList === "function") renderChatList();
       updateBadge();
       historyLoaded = true;
-    }).catch(function () { replaying = false; });
+      try { localStorage.setItem("mxacc-history-at", String(nowMs())); } catch (e) {}
+    }).catch(function () { replaying = false; if (ready) showQuotaBar(); });
   }
 
   /* ================= WebSocket ================= */
   function wsUrl() { return BACKEND.replace(/^http/, "ws") + "/api/ws"; }
   function connectWs() {
     if (!session || !session.deviceToken || wsClosedByUs) return;
+    if (serverDown()) { scheduleWs(); return; }
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
     var sock;
     try { sock = new WebSocket(wsUrl(), ["messagex", session.deviceToken]); }
@@ -11307,13 +11407,17 @@ if (typeof module !== "undefined" && module.exports) {
     ws = sock;
     sock.onopen = function () {
       wsOpen = true;
-      wsTries = 0;
+      wsOpenedAt = nowMs();
+      lastFocusSent = null;
+      noteServerUp();
       sendFocus();
       flushPending();
-      refreshContacts();
-      if (historyLoaded && nowMs() - catchUpAt > 15000) {
+      /* sem refreshContacts aqui: presença vem pelo WS e o boot já buscou.
+         Catch-up só se ficou fora um tempo (pendentes chegam pelo próprio
+         WS ao conectar; histórico é só p/ outro aparelho meu). */
+      if (historyLoaded && nowMs() - catchUpAt > 10 * 60 * 1000) {
         catchUpAt = nowMs();
-        loadHistory(); /* pegou o que chegou enquanto estava fora */
+        loadHistory();
       }
     };
     sock.onmessage = function (ev) {
@@ -11321,8 +11425,13 @@ if (typeof module !== "undefined" && module.exports) {
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
       onWsMessage(msg);
     };
-    sock.onclose = function () {
+    sock.onclose = function (ev) {
       if (ws === sock) { ws = null; wsOpen = false; sentOnThisSocket.clear(); }
+      /* só zera o backoff se a conexão viveu de verdade: servidor no limite
+         aceitando e derrubando não pode virar loop de 1 em 1 segundo */
+      if (wsOpenedAt && nowMs() - wsOpenedAt > 30000) wsTries = 0;
+      wsOpenedAt = 0;
+      if (ev && ev.code === 4001) return; /* revogado: handler próprio */
       scheduleWs();
     };
     sock.onerror = function () { try { sock.close(); } catch (e) {} };
@@ -11330,7 +11439,12 @@ if (typeof module !== "undefined" && module.exports) {
   function scheduleWs() {
     if (wsClosedByUs || !session) return;
     clearTimeout(wsTimer);
-    var wait = Math.min(30000, 1000 * Math.pow(2, wsTries++)) + Math.random() * 600;
+    /* exponencial com jitter cheio, teto 5min (cota: teto 30min).
+       Antes: teto 30s e visibility zerava as tentativas. */
+    var cap = serverDown() ? 30 * 60 * 1000 : 5 * 60 * 1000;
+    var base = Math.min(cap, 2000 * Math.pow(2, wsTries++));
+    var wait = base / 2 + Math.random() * (base / 2);
+    if (serverDown()) wait = Math.max(wait, serverDownUntil - nowMs());
     wsTimer = setTimeout(connectWs, wait);
   }
   function wsSend(obj) {
@@ -11342,7 +11456,12 @@ if (typeof module !== "undefined" && module.exports) {
       typeof currentChatKey !== "undefined" && currentChatKey === "room" &&
       !(list && list.classList.contains("open"));
   }
-  function sendFocus() { wsSend({ type: "focus", focused: isFocused() }); }
+  function sendFocus() {
+    var f = isFocused();
+    if (f === lastFocusSent) return;
+    lastFocusSent = f;
+    wsSend({ type: "focus", focused: f });
+  }
 
   function onWsMessage(msg) {
     if (!msg || !msg.type) return;
@@ -11369,12 +11488,16 @@ if (typeof module !== "undefined" && module.exports) {
       var pid = envelopeToPayload.get(String(msg.messageId)) || msg.messageId;
       markTicks(pid, 1);
     }
+    else if (msg.type === "hello") { noteServerUp(); }
     else if (msg.type === "presence") {
       if (contact && msg.userId === contact.id) {
         contact.online = !!msg.online;
         if (msg.lastSeenAt) contact.lastSeenAt = msg.lastSeenAt;
         applyPresence();
       }
+    }
+    else if (msg.type === "error") {
+      if (isQuotaErr({ code: msg.error, message: msg.message })) noteServerDown("cota");
     }
     else if (msg.type === "profile" && msg.user) applyProfileEvent(msg.user);
     else if (msg.type === "revoked") {
@@ -11390,7 +11513,9 @@ if (typeof module !== "undefined" && module.exports) {
     if (wrap && typeof setTicks === "function") setTicks(wrap, state);
   }
   function refreshContacts() {
-    if (!ready) return;
+    if (!ready || serverDown()) return;
+    if (nowMs() - lastContactsAt < 5 * 60 * 1000) return;
+    lastContactsAt = nowMs();
     api("/api/contacts").then(function (list) {
       var c = (Array.isArray(list) ? list : []).find(function (x) { return contact && x.id === contact.id; });
       if (c) {
@@ -11432,7 +11557,11 @@ if (typeof module !== "undefined" && module.exports) {
     });
   }
   function syncProfileToServer() {
-    if (!ready || !me) return Promise.resolve();
+    if (!ready || !me || serverDown()) return Promise.resolve();
+    try {
+      if (localStorage.getItem("mxacc-profile-synced") === profileHash(myName, myAvatar))
+        return Promise.resolve();
+    } catch (e) {}
     return compressAvatar(myAvatar).then(function (avatar) {
       var body = { displayName: myName, avatar: avatar || me.avatarUrl || null };
       return api("/api/profile", { method: "POST", body: body }).then(function (user) {
@@ -11527,14 +11656,10 @@ if (typeof module !== "undefined" && module.exports) {
       '<p class="mxLbText" id="mxContaText" style="text-align:center">Entrando na sua conta...</p>' +
       '<p class="mxLbErr" id="mxContaErr" style="text-align:center"></p>' +
       '<button type="button" id="mxContaRetry" class="mxPrimary" hidden>Tentar de novo</button>' +
-      '<button type="button" id="mxContaFallback" class="mxGhost" hidden>Usar a sala antiga por enquanto</button>';
+      '<button type="button" id="mxContaFallback" class="mxPrimary" hidden>Usar sala antiga (sem conta)</button>';
     box.appendChild(conta);
     $("mxContaRetry").onclick = function () { bootAccount(); };
-    $("mxContaFallback").onclick = function () {
-      try { sessionStorage.setItem("mxacc-fallback", "1"); } catch (e) {}
-      restoreStashedRoom();
-      location.reload();
-    };
+    $("mxContaFallback").onclick = function () { goRoomMode(null); };
 
     /* opção discreta no lobby antigo */
     var home = box.querySelector('[data-page="home"]');
@@ -11549,12 +11674,19 @@ if (typeof module !== "undefined" && module.exports) {
       var btn2 = document.createElement("button");
       btn2.type = "button";
       btn2.className = "sec";
-      btn2.textContent = "Entrar na minha conta";
+      btn2.textContent = "Voltar pra minha conta";
       btn2.onclick = function () {
         try { sessionStorage.removeItem("mxacc-fallback"); } catch (e) {}
         location.reload();
       };
       home.appendChild(btn2);
+    } else if (home && session) {
+      var btn3 = document.createElement("button");
+      btn3.type = "button";
+      btn3.className = "sec";
+      btn3.textContent = "Usar sem conta (sala antiga)";
+      btn3.onclick = function () { goRoomMode(null); };
+      home.appendChild(btn3);
     }
     var back = $("lbBack");
     if (back) {
@@ -11625,6 +11757,8 @@ if (typeof module !== "undefined" && module.exports) {
     ready = true;
     session.user = me;
     session.contactId = contact.id;
+    session.contact = { id: contact.id, displayName: contact.displayName || null,
+      avatarUrl: contact.avatarUrl || null, lastSeenAt: contact.lastSeenAt || null };
     saveSession();
 
     /* perfil: mudança local pendente sobe; senão o servidor manda */
@@ -11649,7 +11783,12 @@ if (typeof module !== "undefined" && module.exports) {
     var lobby = $("lobby");
     if (lobby) lobby.style.display = "none";
     var fab = $("waFab");
-    if (fab) fab.style.display = "none";
+    if (fab) {
+      fab.style.display = "";
+      fab.setAttribute("aria-label", "Sala antiga (sem conta)");
+      fab.title = "Sala antiga (sem conta)";
+      fab.onclick = function () { lobbyPage("home", "Nova conversa"); };
+    }
     var menu = $("clMenu");
     if (menu) {
       menu.setAttribute("aria-label", "Configurações");
@@ -11674,11 +11813,20 @@ if (typeof module !== "undefined" && module.exports) {
     return true;
   }
 
+  function bootFromCache() {
+    /* sessão salva basta pra abrir: conversa local, fila segura, aviso na
+       tela e reconexão espaçada. Convite novo, nunca, por erro temporário. */
+    if (!session || !session.user || !(session.contact || session.contactId)) return false;
+    var cachedContact = session.contact || { id: session.contactId };
+    try { return setupAccount(session.user, [cachedContact]); }
+    catch (e) { return false; }
+  }
   function bootAccount() {
     contaLoading("Entrando na sua conta...");
     /* adaptador já no lugar: nada vaza pro PeerJS enquanto carrega */
     conn = adapter;
     peer = fakePeer;
+    if (serverDown() && bootFromCache()) { showQuotaBar(); return; }
     api("/api/me").then(function (data) {
       var user = (data && data.user) || data;
       return api("/api/contacts").then(function (contacts) {
@@ -11696,7 +11844,7 @@ if (typeof module !== "undefined" && module.exports) {
         }
       });
     }).catch(function (e) {
-      if (e.status === 401 || e.status === 403) {
+      if ((e.status === 401 || e.status === 403) && !isTempErr(e)) {
         clearAccountSession();
         restoreStashedRoom();
         lobbyPage("convite", "Entrar com convite");
@@ -11704,8 +11852,13 @@ if (typeof module !== "undefined" && module.exports) {
         $("mxConviteErr").textContent = "Sua sessão neste aparelho expirou. Entra com um convite novo.";
         return;
       }
-      contaLoading("Não consegui falar com o servidor agora.",
-        "Confere a internet e tenta de novo. Suas mensagens continuam salvas neste aparelho.");
+      /* cota/rede/5xx: abre pela sessão salva, sem perder nada */
+      if (bootFromCache()) { showQuotaBar(); return; }
+      contaLoading(isQuotaErr(e)
+          ? "Correio no limite hoje."
+          : "Não consegui falar com o servidor agora.",
+        "Suas mensagens continuam salvas neste aparelho e a sessão não se perde. " +
+        "Pra conversar agora, usa a sala antiga aqui embaixo.");
     });
   }
 
@@ -11730,6 +11883,7 @@ if (typeof module !== "undefined" && module.exports) {
           wrap.id = "mxSettingsRows";
           wrap.appendChild(settingsRow(pushSettingsLabel(), onPushSettings));
           wrap.appendChild(settingsRow("Aparelhos conectados", openDevices));
+          wrap.appendChild(settingsRow("Sala antiga (sem conta)", function () { goRoomMode(null); }));
           wrap.appendChild(settingsRow("Sair da conta", logout));
           body.appendChild(wrap);
         }
@@ -11823,13 +11977,17 @@ if (typeof module !== "undefined" && module.exports) {
     return navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
       .then(function (reg) {
         swRegistration = reg;
-        var askUpdate = function () { reg.update().catch(function () {}); };
+        var lastAsk = 0;
+        var askUpdate = function () {
+          if (nowMs() - lastAsk < 30 * 60 * 1000) return;
+          lastAsk = nowMs();
+          reg.update().catch(function () {});
+        };
         askUpdate(); /* procura SW novo já na abertura */
         setInterval(askUpdate, 30 * 60 * 1000);
         document.addEventListener("visibilitychange", function () {
           if (!document.hidden) askUpdate();
         });
-        window.addEventListener("focus", askUpdate);
         return reg;
       })
       .catch(function () { return null; });
@@ -11850,8 +12008,20 @@ if (typeof module !== "undefined" && module.exports) {
     for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
     return out;
   }
-  function postSubscription(sub) {
-    return api("/api/push/subscribe", { method: "POST", body: { subscription: sub.toJSON() } });
+  function postSubscription(sub, force) {
+    var json = sub.toJSON();
+    var key = hashStr(String(json.endpoint || ""));
+    try {
+      var prev = JSON.parse(localStorage.getItem("mxacc-push-sub") || "null");
+      if (!force && prev && prev.key === key && nowMs() - prev.at < 7 * 24 * 3600 * 1000)
+        return Promise.resolve(); /* mesma inscrição: não gasta o correio */
+    } catch (e) {}
+    return api("/api/push/subscribe", { method: "POST", body: { subscription: json } })
+      .then(function (r) {
+        try { localStorage.setItem("mxacc-push-sub",
+          JSON.stringify({ key: key, at: nowMs() })); } catch (e) {}
+        return r;
+      });
   }
   function subscribePush() {
     return registerServiceWorker().then(function (reg) {
@@ -11964,7 +12134,10 @@ if (typeof module !== "undefined" && module.exports) {
     navigator.serviceWorker.addEventListener("message", function (ev) {
       if (ev.data && ev.data.type === "mx-push-resubscribed" && ev.data.subscription && ready) {
         api("/api/push/subscribe", { method: "POST", body: { subscription: ev.data.subscription } })
-          .catch(function () {});
+          .then(function () {
+            try { localStorage.setItem("mxacc-push-sub", JSON.stringify({
+              key: hashStr(String(ev.data.subscription.endpoint || "")), at: nowMs() })); } catch (e) {}
+          }).catch(function () {});
       }
     });
   }
@@ -12268,15 +12441,15 @@ if (typeof module !== "undefined" && module.exports) {
   document.addEventListener("visibilitychange", function () {
     sendFocus();
     if (!document.hidden && ready) {
-      if (!wsOpen) { wsTries = 0; connectWs(); }
-      refreshContacts();
+      if (!wsOpen && !serverDown()) connectWs(); /* sem zerar o backoff */
+      refreshContacts(); /* já limitado a 1x/5min */
       updateBadge();
     }
   });
   window.addEventListener("focus", sendFocus);
   window.addEventListener("blur", sendFocus);
   window.addEventListener("online", function () {
-    if (ready && !wsOpen) { wsTries = 0; clearTimeout(wsTimer); connectWs(); }
+    if (ready && !wsOpen && !serverDown()) { clearTimeout(wsTimer); connectWs(); }
   });
   /* segurar na conversa não apaga a conta: sair é nas configurações */
   document.addEventListener("click", function (e) {
@@ -12289,9 +12462,48 @@ if (typeof module !== "undefined" && module.exports) {
     }
   }, true);
 
+  document.addEventListener("click", function (e) {
+    if (!accountIntent || fallbackRoom) return;
+    var id = e.target && e.target.id;
+    if (id !== "createBtn" && id !== "joinBtn" && id !== "genLinkBtn") return;
+    e.preventDefault();
+    e.stopPropagation();
+    var code = "";
+    if (id === "joinBtn") code = ($("codeInput").value || "").trim().toLowerCase();
+    else code = ($("customCodeInput").value || "").trim().toLowerCase();
+    /* valida aqui: código inválido não pode trocar de modo e cair no lobby */
+    if (id === "joinBtn" && !code) { toast("Digite o código da sala."); return; }
+    if (id !== "joinBtn" && code && (code.length < 8 || code.length > 10)) {
+      toast("O código próprio deve ter de 8 a 10 letras. Ou deixe vazio.");
+      return;
+    }
+    goRoomMode({ action: id === "joinBtn" ? "join" : "create", code: code });
+  }, true);
+
   installUiWraps();
   installSettings();
   buildLobbyPages();
+
+  /* voltou pro modo sala com intenção guardada: cria/entra de verdade e
+     mostra o código (era aqui que a sala "criava" e não aparecia) */
+  if (fallbackRoom) {
+    var roomIntent = null;
+    try {
+      roomIntent = JSON.parse(sessionStorage.getItem("mxacc-room-intent") || "null");
+      sessionStorage.removeItem("mxacc-room-intent");
+    } catch (e) {}
+    if (roomIntent && (roomIntent.action === "create" || roomIntent.action === "join")) {
+      setTimeout(function () {
+        if (roomIntent.action === "create") {
+          if (roomIntent.code) $("customCodeInput").value = roomIntent.code;
+          $("createBtn").click();
+        } else if (roomIntent.code) {
+          $("codeInput").value = roomIntent.code;
+          $("joinBtn").click();
+        }
+      }, 60);
+    }
+  }
   registerServiceWorker(); /* atalho/ícone e shell offline valem em qualquer modo */
 
   if (accountIntent && session && session.deviceToken) {
