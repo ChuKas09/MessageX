@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="9">
+<meta name="mx-version" content="10">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1323,7 +1323,7 @@ try {
       <button type="button" id="w2gTabWeb">Web / MP4</button>
     </div>
     <div class="w2gField">
-      <input id="w2gInput" placeholder="Cole um link..." autocomplete="off">
+      <input id="w2gInput" type="url" inputmode="url" enterkeyhint="go" placeholder="Cole um link..." autocomplete="off" autocapitalize="off" spellcheck="false">
       <button type="button" id="w2gLoad">Carregar</button>
     </div>
     <div class="w2gMoreWrap">
@@ -12163,13 +12163,26 @@ if (typeof module !== "undefined" && module.exports) {
     if (h > fullH) fullH = h;
     /* giro de tela: altura cheia muda de verdade */
     if (Math.abs(window.innerWidth - (apply._w || 0)) > 120) { fullH = h; apply._w = window.innerWidth; }
-    document.documentElement.style.setProperty("--mx-vh", h + "px");
+    /* quantiza: o teclado anima o visualViewport em dezenas de passos e
+       cada passo redimensionava corpo/palco (player pulando e flicando).
+       Só publica mudança de verdade (>2px). */
+    if (Math.abs(h - (apply._h || 0)) > 2) {
+      apply._h = h;
+      document.documentElement.style.setProperty("--mx-vh", h + "px");
+    }
+    if (fullH > 0 && Math.abs(fullH - (apply._full || 0)) > 2) {
+      apply._full = fullH;
+      document.documentElement.style.setProperty("--mx-full-vh", fullH + "px");
+    }
     /* compensa o deslocamento da área visível: quando o navegador rola
        a página atrás do teclado (Opera), o app acompanha em vez de subir
        depois e deixar o pretão onde o teclado estava */
     var vv = window.visualViewport;
     var top = vv ? vv.offsetTop : 0;
-    document.documentElement.style.setProperty("--mx-top", top + "px");
+    if (Math.abs(top - (apply._top || 0)) > 1) {
+      apply._top = top;
+      document.documentElement.style.setProperty("--mx-top", top + "px");
+    }
     var kbd = (fullH > 0 && h < fullH * 0.82) || !!focusedInput;
     document.body.classList.toggle("mx-kbd", kbd);
     document.body.classList.toggle("mx-link-focus",
@@ -12183,6 +12196,15 @@ if (typeof module !== "undefined" && module.exports) {
   document.addEventListener("pointerdown", function (e) {
     if (focusedInput && e.target !== focusedInput && !focusedInput.contains(e.target)) {
       userTappedOutsideAt = Date.now();
+    }
+    /* tocar em qualquer ponto da caixa do link foca o campo: o alvo de
+       toque é a caixa inteira, não só o textinho do input */
+    var field = e.target && e.target.closest ? e.target.closest(".w2gField") : null;
+    if (field && e.target.id !== "w2gLoad") {
+      var inp = document.getElementById("w2gInput");
+      if (inp && document.activeElement !== inp) {
+        setTimeout(function () { try { inp.focus({ preventScroll: true }); } catch (err) { try { inp.focus(); } catch (e2) {} } }, 0);
+      }
     }
   }, true);
   document.addEventListener("focusin", function (e) {
@@ -12256,7 +12278,9 @@ if (typeof module !== "undefined" && module.exports) {
   #messages { flex: 1 1 auto; min-height: 0; }
   body.w2g-open:not(.stream) #w2gPane { flex: 0 0 auto; }
   body.w2g-open:not(.stream) .w2gStage {
-    width: min(100%, calc(var(--mx-vh, 100dvh) * 0.42 * 16 / 9));
+    /* tamanho pela altura CHEIA (sem teclado): abrir o teclado não
+       redimensiona o palco em loop — nada de pular/flicar/achatar */
+    width: min(100%, calc(var(--mx-full-vh, 100dvh) * 0.42 * 16 / 9));
     height: auto; aspect-ratio: 16 / 9; max-height: none;
     margin: 0 auto; background: #000; position: relative;
   }
@@ -12271,14 +12295,28 @@ if (typeof module !== "undefined" && module.exports) {
      subia e descia sozinho (bug do "Cole um link") */
   body.mx-kbd.w2g-open:not(.stream):not(.mx-link-focus) .w2gBar { display: none; }
   body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-    height: clamp(84px, calc(var(--mx-vh, 100dvh) * 0.26), 140px);
-    width: min(100%, calc(clamp(84px, calc(var(--mx-vh, 100dvh) * 0.26), 140px) * 16 / 9));
+    /* faixa de altura FIXA com teclado: não depende do viewport animando */
+    height: 126px;
+    width: min(100%, calc(126px * 16 / 9));
     aspect-ratio: auto; max-width: 100%;
   }
   body.mx-link-focus.w2g-open:not(.stream) .w2gStage {
-    height: clamp(64px, calc(var(--mx-vh, 100dvh) * 0.18), 100px);
-    width: min(100%, calc(clamp(64px, calc(var(--mx-vh, 100dvh) * 0.18), 100px) * 16 / 9));
+    height: 92px;
+    width: min(100%, calc(92px * 16 / 9));
   }
+  /* barra do W2G sempre acima do palco e tocável; palco/capa nunca
+     interceptam toque nela. Em tela estreita a caixa do link ganha a
+     linha inteira (antes ficava espremida entre abas e botões, com fonte
+     13px que disparava zoom ao focar e derrubava o teclado). */
+  #w2gPane { position: relative; }
+  .w2gBar { position: relative; z-index: 8; flex-wrap: wrap; row-gap: 6px; }
+  .w2gStage { z-index: 0; }
+  .w2gField { order: 3; flex: 1 1 100%; min-height: 48px; touch-action: manipulation; }
+  .w2gField input { font-size: 16px !important; min-height: 44px; }
+  .w2gField #w2gLoad { min-height: 44px; padding: 7px 18px !important; }
+  .w2gTabs { order: 1; }
+  .w2gMoreWrap { order: 2; margin-left: auto; }
+  #w2gBarToggle { order: 2; }
   .footerRow { z-index: 7; padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px)); }
   .pill { flex: 1 1 auto; width: 100%; min-width: 0; display: flex; align-items: center; gap: 2px; background: rgba(42,55,66,.94); border-radius: 999px; padding: 4px 6px 4px 4px; }
   .pill .camCircle { width: 36px; height: 36px; flex-shrink: 0; background: #0095f6; box-shadow: none; }
@@ -12308,8 +12346,8 @@ if (typeof module !== "undefined" && module.exports) {
       width: min(76%, calc(var(--mx-vh, 100dvh) * 0.60 * 16 / 9));
     }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-      height: clamp(56px, calc(var(--mx-vh, 100dvh) * 0.32), 104px);
-      width: min(100%, calc(clamp(56px, calc(var(--mx-vh, 100dvh) * 0.32), 104px) * 16 / 9));
+      height: 92px;
+      width: min(100%, calc(92px * 16 / 9));
     }
     body.stream #streamChat { width: clamp(240px, 32vw, 320px); }
     body.stream #w2gPane { right: clamp(240px, 32vw, 320px); }
@@ -12317,7 +12355,7 @@ if (typeof module !== "undefined" && module.exports) {
     #mxVersionBadge { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
   }
 </style>
-<!-- ===== Selo de versão no cantinho (mx-version N -> 1.Nv) ===== -->
+<!-- ===== Selo de versão no cantinho (mx 10 -> 2.0v) ===== -->
 <style>
   #mxVersionBadge {
     position: fixed; right: 8px; bottom: calc(74px + env(safe-area-inset-bottom, 0px));
@@ -12339,7 +12377,8 @@ if (typeof module !== "undefined" && module.exports) {
   if (!n) return;
   var b = document.createElement("div");
   b.id = "mxVersionBadge";
-  b.textContent = "1." + n + "v";
+  var num = parseInt(n, 10);
+  b.textContent = (num >= 10 ? "2." + (num - 10) : "1." + n) + "v";
   document.body.appendChild(b);
 })();
 </script>
