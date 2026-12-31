@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="5">
+<meta name="mx-version" content="6">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -938,17 +938,17 @@
   #messages > .f-sticker { position: absolute; pointer-events: auto; margin: 0; }
   #messages.fs-hidden > .f-sticker { display: none; }
 
-  /* digitando: faixa própria no fluxo, acima do composer, sem sobrepor.
-     Sem ninguém digitando ela fecha de verdade (zero altura, sem espação);
-     abrindo/fechando com transição curta e a conversa acompanhando a
-     rolagem, ninguém pula. */
-  #typing { height: 44px; min-height: 44px; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 12px; text-shadow: none; position: relative; z-index: 3; background: transparent; overflow: hidden; transition: height .18s ease, min-height .18s ease, padding .18s ease, opacity .18s ease; }
-  #typing:empty { height: 0; min-height: 0; padding-top: 0; padding-bottom: 0; opacity: 0; }
+  /* digitando: conta como MENSAGEM NOVA no fim da lista, não como camada
+     sobreposta. Rolou pra cima pra ler histórico, ele fica lá embaixo com
+     as mensagens e não segue a tela; sem ninguém digitando, some de
+     verdade (display:none, sem espação). */
+  #typing { align-self: flex-start; display: flex; align-items: flex-end; gap: 8px; padding: 0; text-shadow: none; background: transparent; }
+  #typing:empty { display: none; }
   /* conversa curta ancora embaixo, junto do composer: nada de vão gigante
      entre a última mensagem e o campo quando tem pouca mensagem */
   #messages::before { content: ""; margin-top: auto; }
-  .tAv { width: 28px; height: 28px; border-radius: 50%; background: #e86aa6 center/cover; display: grid; place-items: center; color: #fff; font-weight: 700; }
-  .tDots { display: flex; gap: 6px; background: #262626; border-radius: 20px; padding: 13px 14px 9px; }
+  .tAv { width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%; background: #e86aa6 center/cover; display: grid; place-items: center; color: #fff; font-weight: 700; }
+  .tDots { display: flex; gap: 6px; background: rgba(54, 52, 62, .94); border-radius: 22px; padding: 14px 16px 10px; }
   .tDots i { width: 8px; height: 8px; border-radius: 50%; background: #a8b0b8; animation: tDot 1.6s ease-in-out infinite; }
   .tDots i:nth-child(2) { animation-delay: .2s; }
   .tDots i:nth-child(3) { animation-delay: .4s; }
@@ -1374,9 +1374,8 @@ try {
     <div class="epName" id="emptyPeerName">Aguardando...</div>
     <button type="button" class="epBtn" id="emptyPeerBtn">Ver perfil</button>
   </div>
+  <div id="typing"></div>
 </div>
-
-<div id="typing"></div>
 
 <div id="replyBar">
   <div class="rText"><b id="replyWho"></b><span id="replySnippet"></span></div>
@@ -2564,6 +2563,8 @@ function scrollToEnd() {
 function append(el) {
   const stick = isNearBottom() || el.classList.contains("me");
   messagesEl.appendChild(el);
+  const t = document.getElementById("typing");
+  if (t && t.childNodes.length) messagesEl.appendChild(t); /* digitando segue no fim */
   syncEmptyPeer();
   if (stick) scrollToEnd();
 }
@@ -3870,9 +3871,13 @@ function showTyping(name, privado) {
   }
   if (src.startsWith("data:")) { av.style.backgroundImage = 'url("' + src + '")'; av.textContent = ""; }
   else av.textContent = String(name).charAt(0).toUpperCase();
-  /* se estava no fim da conversa, acompanha: a última mensagem sobe junto
-     em vez de ficar cortada atrás do indicador */
-  if (typeof isNearBottom === "function" && isNearBottom() && typeof scrollToEnd === "function")
+  /* mensagem nova no fim da lista: entra como último item. Quem está no
+     fim acompanha suavemente; quem rolou pra cima lendo histórico não é
+     mexido — o indicador fica lá embaixo esperando. */
+  const estavaNoFim = typeof isNearBottom === "function" && isNearBottom();
+  if (box.parentNode !== messagesEl || messagesEl.lastElementChild !== box)
+    messagesEl.appendChild(box);
+  if (estavaNoFim && typeof scrollToEnd === "function")
     requestAnimationFrame(scrollToEnd);
   clearTimeout(typingTimer);
   typingTimer = setTimeout(hideTyping, 2500);
@@ -5827,7 +5832,7 @@ async function aiAttachments(targetId) {
   const box = document.createElement("div");
   box.id = "streamChat";
   document.body.appendChild(box);
-  const parts = [messagesEl, $("typing"), $("replyBar"), document.querySelector(".footerRow")];
+  const parts = [messagesEl, $("replyBar"), document.querySelector(".footerRow")];
   const marks = parts.map(el => { const m = document.createComment("s"); el.before(m); return m; });
   function setStream(on) {
     if (on === document.body.classList.contains("stream")) return;
@@ -12037,41 +12042,139 @@ if (typeof module !== "undefined" && module.exports) {
        player continua o mesmo elemento — sem pausar nem recarregar */
     body.mx-kbd.w2g-open:not(.stream) .w2gBar { display: none; }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-      height: clamp(112px, calc(var(--svh, 100dvh) * 0.32), 190px);
-      min-height: 112px;
+      height: clamp(96px, calc(var(--svh, 100dvh) * 0.30), 170px);
+      min-height: 96px;
       flex-shrink: 0;
     }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gPlayer,
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
-      width: min(100%, calc(clamp(112px, calc(var(--svh, 100dvh) * 0.32), 190px) * 16 / 9));
-      min-height: 112px;
+      width: min(100%, calc(clamp(96px, calc(var(--svh, 100dvh) * 0.30), 170px) * 16 / 9));
+      min-height: 96px;
     }
     body.mx-kbd.w2g-open:not(.stream) #messages { min-height: 0; }
+    /* Opera: o teclado pode só sobrepor a página sem encolher o dvh, e o
+       navegador rola a tela atrás do campo — o player sumia pra cima.
+       Com teclado aberto o corpo fica preso à área visível (--svh) e o
+       palco é faixa fixa no fluxo: header + faixa + conversa + composer
+       cabem sempre, vídeo visível nos dois navegadores. */
+    body.mx-kbd { height: var(--svh, 100dvh); overflow: hidden; }
+    body.mx-kbd.w2g-open:not(.stream) #w2gPane { flex-shrink: 0; }
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage {
+      height: clamp(84px, calc(var(--svh, 100dvh) * 0.26), 150px);
+      min-height: 84px;
+    }
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gPlayer,
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
+      width: min(100%, calc(clamp(84px, calc(var(--svh, 100dvh) * 0.26), 150px) * 16 / 9));
+      min-height: 84px;
+    }
+    /* composer sempre visível e clicável acima do palco, mesmo com o
+       teclado aberto; fonte 16px evita o zoom automático que fazia o
+       navegador perder o foco do campo */
+    .footerRow { flex-shrink: 0; z-index: 7; }
+    header.dm { flex-shrink: 0; }
+    .pill input, .w2gBar input { font-size: 16px; }
   }
 </style>
 <script>
 /* Detecta teclado pela queda do visualViewport e guarda a altura cheia.
    Só mexe em classe/variável de layout: nunca recria, pausa ou esconde
-   o player, então fechar o teclado devolve o palco como estava. */
+   o player, então fechar o teclado devolve o palco como estava.
+
+   Guarda de foco (bug "abro o teclado ele baixa sozinho" no W2G): ao
+   tocar no campo, o teclado abre, o visualViewport despenca, o palco
+   encolhe e o iframe do player redimensiona — no Opera isso derrubava
+   o foco do input e o teclado fechava sozinho. Agora:
+   - tocar num campo já marca mx-kbd na hora (palco encolhe antes do
+     navegador tentar rolar a página atrás do campo);
+   - se o foco cair logo depois de abrir, com o teclado ainda subindo
+     e sem toque do usuário fora do campo, o foco volta pro campo
+     (máx. 3x por abertura, sem prender quem fechou de propósito:
+     toque fora, Enter que envia e fechar com a tela já restaurada
+     nunca são desfeitos). */
 (function () {
   if (window.__mxKbdW2g) return;
   window.__mxKbdW2g = true;
   var fullH = 0;
-  function apply() {
+  var focusedInput = null;
+  var lastField = null;
+  var focusAt = 0;
+  var refocuses = 0;
+  var userTappedOutsideAt = 0;
+  function vvH() {
     var vv = window.visualViewport;
-    var h = vv ? vv.height : window.innerHeight;
+    return vv ? vv.height : window.innerHeight;
+  }
+  function apply() {
+    var h = vvH();
     if (h > fullH) fullH = h;
     /* giro de tela: altura cheia muda de verdade */
     if (Math.abs(window.innerWidth - (apply._w || 0)) > 120) { fullH = h; apply._w = window.innerWidth; }
     document.documentElement.style.setProperty("--mx-full-h", fullH + "px");
-    var kbd = fullH > 0 && h < fullH * 0.78;
+    document.documentElement.style.setProperty("--svh", h + "px");
+    var kbd = (fullH > 0 && h < fullH * 0.82) || !!focusedInput;
     document.body.classList.toggle("mx-kbd", kbd);
+    if (kbd) {
+      document.body.style.height = h + "px";
+      if (window.scrollY) window.scrollTo(0, 0);
+    }
   }
+  function isTextField(el) {
+    return el && (el.id === "msgInput" || el.id === "w2gInput" ||
+      (el.tagName === "INPUT" && /^(text|search|url|)$/.test(el.type || "")) ||
+      el.tagName === "TEXTAREA");
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (focusedInput && e.target !== focusedInput && !focusedInput.contains(e.target)) {
+      userTappedOutsideAt = Date.now();
+    }
+  }, true);
+  document.addEventListener("focusin", function (e) {
+    if (!isTextField(e.target)) return;
+    if (lastField !== e.target) { refocuses = 0; lastField = e.target; }
+    focusedInput = e.target;
+    if (Date.now() - focusAt > 3000) refocuses = 0;
+    focusAt = Date.now();
+    apply(); /* palco encolhe já no toque, antes do teclado subir */
+  });
+  document.addEventListener("focusout", function (e) {
+    var el = e.target;
+    if (!isTextField(el)) return;
+    var related = e.relatedTarget;
+    var sinceFocus = Date.now() - focusAt;
+    var h = vvH();
+    var kbdStillUp = fullH > 0 && h < fullH * 0.9;
+    var userDismissed = Date.now() - userTappedOutsideAt < 600;
+    var intentional = related && related !== el; /* foco foi pra outro controle */
+    if (focusedInput === el) focusedInput = null;
+    /* queda de foco durante a abertura do teclado, sem o usuário pedir:
+       devolve o foco pro campo e o teclado fica aberto */
+    if (!intentional && !userDismissed && !document.hidden &&
+        refocuses < 3 && sinceFocus < 2500 && (kbdStillUp || sinceFocus < 900)) {
+      refocuses++;
+      setTimeout(function () {
+        if (document.hidden) return;
+        if (document.activeElement && document.activeElement !== document.body &&
+            document.activeElement !== el) return;
+        try { el.focus({ preventScroll: true }); } catch (err) { try { el.focus(); } catch (e2) {} }
+        focusedInput = el;
+        apply();
+      }, 60);
+      return;
+    }
+    setTimeout(apply, 80);
+  });
   if (window.visualViewport) window.visualViewport.addEventListener("resize", apply);
   window.addEventListener("resize", apply);
   window.addEventListener("orientationchange", function () { setTimeout(apply, 250); });
   apply();
+  window.__mxKbdGuard = {
+    refocuses: function () { return refocuses; },
+    focused: function () { return focusedInput ? focusedInput.id : null; },
+    isKbd: function () { return document.body.classList.contains("mx-kbd"); }
+  };
 })();
 </script>
 
