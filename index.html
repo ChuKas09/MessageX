@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="12">
+<meta name="mx-version" content="13">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -889,20 +889,20 @@
   body.stream .stOnly { display: flex !important; }
   #streamChat { display: none; }
   body.stream #w2gPane, body.stream #streamChat { position: fixed; z-index: 8; }
-  body.stream #w2gPane { top: 0; left: 0; right: 340px; height: var(--svh, 100dvh); background: #000; border: 0; padding-left: env(safe-area-inset-left, 0px); }
+  body.stream #w2gPane { top: 0; left: 0; right: 340px; height: 100dvh; background: #000; border: 0; padding-left: env(safe-area-inset-left, 0px); }
   body.stream #w2gPane .w2gStage { flex: 1; min-height: 0; height: auto; max-height: none; aspect-ratio: auto; position: relative; }
   body.stream #w2gPane .w2gStage > * { position: absolute; inset: 0; width: 100%; height: 100%; }
   body.stream #w2gClose { display: none; }
-  body.stream #streamChat { display: flex; flex-direction: column; top: 0; right: 0; width: 340px; height: var(--svh, 100dvh); background: #18181b; border-left: 1px solid #2f2f35; }
+  body.stream #streamChat { display: flex; flex-direction: column; top: 0; right: 0; width: 340px; height: 100dvh; background: #18181b; border-left: 1px solid #2f2f35; }
   body.stream #streamChat #messages { flex: 1; min-height: 0; overflow-y: auto; }
   body.stream #streamChat .footerRow { padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
   body.stream .footerRow #camOrSearch, body.stream .footerRow #stickerBtn, body.stream .footerRow #spoilerToggle, body.stream .footerRow #recBtn:not(:has(rect[x="6"])) { display: none; }
   body.stream #streamChat .pill input { min-width: 0; }
-  body.stream #plusMenu { max-height: calc(var(--svh, 100dvh) - 90px); overflow-y: auto; z-index: 20; }
+  body.stream #plusMenu { max-height: calc(100dvh - 90px); overflow-y: auto; z-index: 20; }
   body.stream #stickerPanel, body.stream #mentionMenu, body.stream .overlay { z-index: 20; }
   @media (max-width: 700px) and (orientation: portrait) {
     body.stream #w2gPane { right: 0; height: calc(56.25vw + 56px); }
-    body.stream #streamChat { top: calc(56.25vw + 56px); left: 0; width: auto; height: calc(var(--svh, 100dvh) - 56.25vw - 56px); border-left: 0; }
+    body.stream #streamChat { top: calc(56.25vw + 56px); left: 0; width: auto; height: calc(100dvh - 56.25vw - 56px); border-left: 0; }
   }
   @media (max-width: 900px) and (orientation: landscape) {
     body.stream #w2gPane { right: 280px; }
@@ -2561,16 +2561,30 @@ function scrollToEnd() {
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 function append(el) {
-  const stick = isNearBottom() || el.classList.contains("me");
+  /* mídia fora da tela não decodifica no caminho do teclado */
+  el.querySelectorAll("img").forEach(im => { im.loading = "lazy"; im.decoding = "async"; });
+  el.querySelectorAll("video").forEach(v => { if (!v.autoplay) v.preload = "metadata"; });
+  el.querySelectorAll("audio").forEach(a => { a.preload = "none"; });
+  const stick = el.classList.contains("me") ||
+    (typeof window.__mxStickBottom === "function" ? window.__mxStickBottom() : isNearBottom());
   messagesEl.appendChild(el);
   const t = document.getElementById("typing");
   if (t && t.childNodes.length) messagesEl.appendChild(t); /* digitando segue no fim */
   syncEmptyPeer();
   if (stick) scrollToEnd();
 }
-/* fotos e vídeos mudam a altura depois de carregar: se já estava no fim, continua no fim */
-messagesEl.addEventListener("load", () => { if (isNearBottom()) scrollToEnd(); }, true);
-messagesEl.addEventListener("loadedmetadata", () => { if (isNearBottom()) scrollToEnd(); }, true);
+/* fotos e vídeos mudam a altura depois de carregar: cola no fim no
+   máximo 1x por frame, e só se já estava no fim */
+let mxMediaStickRaf = 0;
+function mxMediaStick() {
+  if (mxMediaStickRaf) return;
+  mxMediaStickRaf = requestAnimationFrame(() => {
+    mxMediaStickRaf = 0;
+    if (typeof window.__mxStickBottom === "function" ? window.__mxStickBottom() : isNearBottom()) scrollToEnd();
+  });
+}
+messagesEl.addEventListener("load", mxMediaStick, true);
+messagesEl.addEventListener("loadedmetadata", mxMediaStick, true);
 
 /* ===== EDITAR / APAGAR ===== */
 function editMessage(wrap) {
@@ -3854,20 +3868,24 @@ function updateMentionMenu() {
 }
 
 /* teclado: ajusta a altura à área visível e mantém a última mensagem colada na barra */
+/* Teclado: a altura é 100% nativa (100dvh + interactive-widget), o
+   navegador acompanha o teclado sozinho. Aqui NÃO se mexe em altura nem
+   se força layout a cada evento: ler scrollHeight e rolar a cada passo
+   da animação do teclado, com o histórico inteiro no DOM, era o atraso
+   no chat longo. Só cola no fim uma vez, quando o teclado assenta, e
+   só se já estava no fim (quem rolou pra cima não é puxado). */
+let mxFitTimer = 0;
 function fitToVisibleArea() {
-  /* altura/posição são do CSS (--mx-vh/--mx-top); aqui só cola no fim.
-     Nada de scrollTo: lutar com a rolagem do navegador atrás do teclado
-     era o motor do "site sobe depois do teclado" + pretão ao fechar. */
-  /* só cola no fim se já estava no fim (ou envio por Enter forçando):
-     quem rolou pra cima pra ler não é puxado pra baixo pelo teclado/resize */
-  if (typeof window.__mxStickBottom !== "function" || window.__mxStickBottom()) scrollToEnd();
+  clearTimeout(mxFitTimer);
+  mxFitTimer = setTimeout(() => {
+    if (typeof window.__mxStickBottom !== "function" || window.__mxStickBottom()) scrollToEnd();
+  }, 140);
 }
 if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", fitToVisibleArea);
 }
-$("msgInput").addEventListener("focus", () => requestAnimationFrame(fitToVisibleArea));
-$("msgInput").addEventListener("blur", () => requestAnimationFrame(fitToVisibleArea));
-window.addEventListener("resize", () => requestAnimationFrame(fitToVisibleArea));
+$("msgInput").addEventListener("focus", fitToVisibleArea);
+$("msgInput").addEventListener("blur", fitToVisibleArea);
 
 $("msgInput").addEventListener("input", updateMentionMenu);
 $("msgInput").addEventListener("click", updateMentionMenu);
@@ -5894,11 +5912,7 @@ async function aiAttachments(targetId) {
     fit();
     scrollToEnd();
   }
-  function fit() {
-    document.documentElement.style.setProperty("--svh", (window.visualViewport ? visualViewport.height : innerHeight) + "px");
-  }
-  if (window.visualViewport) visualViewport.addEventListener("resize", fit);
-  window.addEventListener("resize", fit);
+  function fit() { /* altura da Stream é 100dvh nativo; nada de variável por resize */ }
   $("streamBtn").onclick = () => {
     if (document.body.classList.contains("stream")) return closeLayer("stream");
     openLayer("stream", () => setStream(false));
@@ -7337,10 +7351,10 @@ if (typeof module !== "undefined" && module.exports) {
   /* ===== STREAM: uma largura só manda no player e no chat (sem faixa no meio) ===== */
   body.stream #w2gPane {
     top: 0; left: 0; right: var(--stream-chat-w); width: auto;
-    height: var(--svh, 100dvh); padding-left: env(safe-area-inset-left, 0px);
+    height: 100dvh; padding-left: env(safe-area-inset-left, 0px);
   }
   body.stream #streamChat {
-    top: 0; right: 0; width: var(--stream-chat-w); height: var(--svh, 100dvh);
+    top: 0; right: 0; width: var(--stream-chat-w); height: 100dvh;
     /* fundo da conversa continua visível atrás do chat, sem camada opaca por cima */
     background: linear-gradient(rgba(8,8,12,.32), rgba(8,8,12,.14));
   }
@@ -7356,7 +7370,7 @@ if (typeof module !== "undefined" && module.exports) {
     body.stream #w2gPane .w2gStage { aspect-ratio: 16 / 9; flex: none; height: auto; width: 100%; }
     body.stream #streamChat {
       top: var(--w2g-pane-h); left: 0; right: 0; width: auto;
-      height: calc(var(--svh, 100dvh) - var(--w2g-pane-h)); border-left: 0;
+      height: calc(100dvh - var(--w2g-pane-h)); border-left: 0;
     }
     body.stream #w2gPane .w2gBar { flex-wrap: nowrap; }
   }
@@ -7392,6 +7406,7 @@ if (typeof module !== "undefined" && module.exports) {
     }
   }
   function schedule() {
+    if (!document.body.classList.contains("w2g-open")) return; /* sem W2G, resize/teclado não agenda nada */
     timers.forEach(clearTimeout); timers = [];
     [0, 60, 250, 600].forEach(function (ms) { timers.push(setTimeout(refresh, ms)); });
   }
@@ -7800,7 +7815,7 @@ if (typeof module !== "undefined" && module.exports) {
        pra o teclado aberto não esmagar chat/composer */
     body.w2g-open:not(.stream) .w2gStage {
       width: 100%;
-      height: min(84vw, calc(var(--svh, 100dvh) * 0.47));
+      height: min(84vw, calc(100dvh * 0.47));
       aspect-ratio: auto;
       max-height: none;
       margin: 0;
@@ -7817,7 +7832,7 @@ if (typeof module !== "undefined" && module.exports) {
       top: 50%;
       right: auto;
       bottom: auto;
-      width: min(100%, calc(var(--svh, 100dvh) * 0.47 * 16 / 9));
+      width: min(100%, calc(100dvh * 0.47 * 16 / 9));
       height: auto;
       aspect-ratio: 16 / 9;
       transform: translate(-50%, -50%);
@@ -7895,13 +7910,20 @@ if (typeof module !== "undefined" && module.exports) {
     btn.style.left = Math.max(8, r.right - 58) + "px";
     btn.style.top = Math.max(8, r.bottom - 58) + "px";
   }
+  var atualizarRaf = 0;
   function atualizar() {
-    var d = distanciaDoFim();
-    if (d < LIMIAR_FIM) naoLidas = 0;
-    badge.textContent = naoLidas > 99 ? "99+" : String(naoLidas);
-    badge.classList.toggle("on", naoLidas > 0);
-    btn.classList.toggle("show", d > LIMIAR_BOTAO || naoLidas > 0);
-    posicionar();
+    /* coalesce por frame: scroll/resize/teclado disparam dezenas de
+       eventos e cada leitura de layout no chat longo custa caro */
+    if (atualizarRaf) return;
+    atualizarRaf = requestAnimationFrame(function () {
+      atualizarRaf = 0;
+      var d = distanciaDoFim();
+      if (d < LIMIAR_FIM) naoLidas = 0;
+      badge.textContent = naoLidas > 99 ? "99+" : String(naoLidas);
+      badge.classList.toggle("on", naoLidas > 0);
+      btn.classList.toggle("show", d > LIMIAR_BOTAO || naoLidas > 0);
+      posicionar();
+    });
   }
   btn.addEventListener("click", function () {
     naoLidas = 0;
@@ -12097,14 +12119,14 @@ if (typeof module !== "undefined" && module.exports) {
        player continua o mesmo elemento — sem pausar nem recarregar */
     body.mx-kbd.w2g-open:not(.stream) .w2gBar { display: none; }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-      height: clamp(96px, calc(var(--svh, 100dvh) * 0.30), 170px);
+      height: clamp(96px, calc(100dvh * 0.30), 170px);
       min-height: 96px;
       flex-shrink: 0;
     }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gPlayer,
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
-      width: min(100%, calc(clamp(96px, calc(var(--svh, 100dvh) * 0.30), 170px) * 16 / 9));
+      width: min(100%, calc(clamp(96px, calc(100dvh * 0.30), 170px) * 16 / 9));
       min-height: 96px;
     }
     body.mx-kbd.w2g-open:not(.stream) #messages { min-height: 0; }
@@ -12113,16 +12135,16 @@ if (typeof module !== "undefined" && module.exports) {
        Com teclado aberto o corpo fica preso à área visível (--svh) e o
        palco é faixa fixa no fluxo: header + faixa + conversa + composer
        cabem sempre, vídeo visível nos dois navegadores. */
-    body.mx-kbd { height: var(--svh, 100dvh); overflow: hidden; }
+    body.mx-kbd { overflow: hidden; } /* altura: 100dvh nativo do bloco final */
     body.mx-kbd.w2g-open:not(.stream) #w2gPane { flex-shrink: 0; }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-      height: clamp(84px, calc(var(--svh, 100dvh) * 0.26), 150px);
+      height: clamp(84px, calc(100dvh * 0.26), 150px);
       min-height: 84px;
     }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gPlayer,
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
     body.mx-kbd.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
-      width: min(100%, calc(clamp(84px, calc(var(--svh, 100dvh) * 0.26), 150px) * 16 / 9));
+      width: min(100%, calc(clamp(84px, calc(100dvh * 0.26), 150px) * 16 / 9));
       min-height: 84px;
     }
     /* composer sempre visível e clicável acima do palco, mesmo com o
@@ -12134,21 +12156,16 @@ if (typeof module !== "undefined" && module.exports) {
   }
 </style>
 <script>
-/* Detecta teclado pela queda do visualViewport e guarda a altura cheia.
-   Só mexe em classe/variável de layout: nunca recria, pausa ou esconde
-   o player, então fechar o teclado devolve o palco como estava.
-
-   Guarda de foco (bug "abro o teclado ele baixa sozinho" no W2G): ao
-   tocar no campo, o teclado abre, o visualViewport despenca, o palco
-   encolhe e o iframe do player redimensiona — no Opera isso derrubava
-   o foco do input e o teclado fechava sozinho. Agora:
-   - tocar num campo já marca mx-kbd na hora (palco encolhe antes do
-     navegador tentar rolar a página atrás do campo);
-   - se o foco cair logo depois de abrir, com o teclado ainda subindo
-     e sem toque do usuário fora do campo, o foco volta pro campo
-     (máx. 3x por abertura, sem prender quem fechou de propósito:
-     toque fora, Enter que envia e fechar com a tela já restaurada
-     nunca são desfeitos). */
+/* Teclado sem magia: altura é 100% nativa (100dvh + interactive-widget=
+   resizes-content na meta). Esta guarda NÃO publica variável CSS, NÃO
+   escuta scroll do visualViewport e NÃO mexe em altura — publicar
+   --mx-vh/--mx-top no :root a cada evento invalidava o estilo do
+   documento inteiro, e no chat com histórico grande isso atrasava o
+   teclado (no chat da Nyx, pequeno, nem aparecia). O que sobra:
+   - classe mx-kbd/mx-link-focus, trocada só quando o estado muda
+     (palco do W2G encolhe com teclado; sem W2G nada muda);
+   - guarda de foco: se o foco cair logo depois de abrir, sem toque
+     fora, devolve o foco pro campo (máx. 3x por abertura). */
 (function () {
   if (window.__mxKbdW2g) return;
   window.__mxKbdW2g = true;
@@ -12158,6 +12175,7 @@ if (typeof module !== "undefined" && module.exports) {
   var focusAt = 0;
   var refocuses = 0;
   var userTappedOutsideAt = 0;
+  var lastKbd = null, lastLink = null;
   function vvH() {
     var vv = window.visualViewport;
     return vv ? vv.height : window.innerHeight;
@@ -12165,40 +12183,15 @@ if (typeof module !== "undefined" && module.exports) {
   function apply() {
     var h = vvH();
     if (h > fullH) fullH = h;
-    /* giro de tela: altura cheia muda de verdade */
     if (Math.abs(window.innerWidth - (apply._w || 0)) > 120) { fullH = h; apply._w = window.innerWidth; }
-    /* publica no mesmo frame (apply é chamado via rAF, ver schedule):
-       a quantização >2px da 2.0v matou o flicker mas somava atraso
-       percebido — teclado sobe e o site só sobe meio segundo depois.
-       O palco não redimensiona em loop porque a altura dele é fixa/cheia,
-       não depende mais de --mx-vh animando. */
-    if (Math.abs(h - (apply._h || 0)) > 0.5) {
-      apply._h = h;
-      document.documentElement.style.setProperty("--mx-vh", h + "px");
-    }
-    if (fullH > 0 && Math.abs(fullH - (apply._full || 0)) > 0.5) {
-      apply._full = fullH;
-      document.documentElement.style.setProperty("--mx-full-vh", fullH + "px");
-    }
-    /* compensa o deslocamento da área visível: quando o navegador rola
-       a página atrás do teclado (Opera), o app acompanha em vez de subir
-       depois e deixar o pretão onde o teclado estava */
-    var vv = window.visualViewport;
-    var top = vv ? vv.offsetTop : 0;
-    if (Math.abs(top - (apply._top || 0)) > 0.5) {
-      apply._top = top;
-      document.documentElement.style.setProperty("--mx-top", top + "px");
-    }
-    /* foco preso NÃO é teclado: campo focado sem o viewport encolher
-       (foco esquecido, teclado fechado por fora) achatava o palco
-       sozinho, sem ação nenhuma. Teclado = viewport encolheu de
-       verdade, ou foco acabou de acontecer (antecipa a subida). */
     if (focusedInput && document.activeElement !== focusedInput) focusedInput = null;
+    /* foco preso NÃO é teclado: exige viewport encolhido de verdade,
+       ou foco que acabou de acontecer (antecipa a subida) */
     var kbd = (fullH > 0 && h < fullH * 0.82) ||
       (!!focusedInput && Date.now() - focusAt < 1500);
-    document.body.classList.toggle("mx-kbd", kbd);
-    document.body.classList.toggle("mx-link-focus",
-      !!(focusedInput && focusedInput.id === "w2gInput"));
+    var link = !!(focusedInput && focusedInput.id === "w2gInput");
+    if (kbd !== lastKbd) { lastKbd = kbd; document.body.classList.toggle("mx-kbd", kbd); }
+    if (link !== lastLink) { lastLink = link; document.body.classList.toggle("mx-link-focus", link); }
   }
   function isTextField(el) {
     return el && (el.id === "msgInput" || el.id === "w2gInput" ||
@@ -12209,8 +12202,6 @@ if (typeof module !== "undefined" && module.exports) {
     if (focusedInput && e.target !== focusedInput && !focusedInput.contains(e.target)) {
       userTappedOutsideAt = Date.now();
     }
-    /* tocar em qualquer ponto da caixa do link foca o campo: o alvo de
-       toque é a caixa inteira, não só o textinho do input */
     var field = e.target && e.target.closest ? e.target.closest(".w2gField") : null;
     if (field && e.target.id !== "w2gLoad") {
       var inp = document.getElementById("w2gInput");
@@ -12225,7 +12216,7 @@ if (typeof module !== "undefined" && module.exports) {
     focusedInput = e.target;
     if (Date.now() - focusAt > 3000) refocuses = 0;
     focusAt = Date.now();
-    apply(); /* palco encolhe já no toque, antes do teclado subir */
+    apply();
   });
   document.addEventListener("focusout", function (e) {
     var el = e.target;
@@ -12235,10 +12226,8 @@ if (typeof module !== "undefined" && module.exports) {
     var h = vvH();
     var kbdStillUp = fullH > 0 && h < fullH * 0.9;
     var userDismissed = Date.now() - userTappedOutsideAt < 600;
-    var intentional = related && related !== el; /* foco foi pra outro controle */
+    var intentional = related && related !== el;
     if (focusedInput === el) focusedInput = null;
-    /* queda de foco durante a abertura do teclado, sem o usuário pedir:
-       devolve o foco pro campo e o teclado fica aberto */
     if (!intentional && !userDismissed && !document.hidden &&
         refocuses < 3 && sinceFocus < 2500 && (kbdStillUp || sinceFocus < 900)) {
       refocuses++;
@@ -12254,19 +12243,8 @@ if (typeof module !== "undefined" && module.exports) {
     }
     requestAnimationFrame(apply);
   });
-  /* coalesce por frame: dezenas de eventos da animação do teclado viram
-     uma publicação por frame, no frame seguinte ao evento — sem debounce,
-     sem timer, sem correr atrás do teclado */
-  /* sem coalescência: aplica direto no evento do visualViewport.
-     O rAF somava um frame de atraso percebido; apply() é barato e o
-     palco tem altura fixa/cheia, então não volta o flicker. */
-  function schedule() { apply(); }
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", schedule);
-    window.visualViewport.addEventListener("scroll", schedule);
-  }
-  window.addEventListener("resize", schedule);
-  window.addEventListener("orientationchange", schedule);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", apply);
+  window.addEventListener("orientationchange", apply);
   apply();
   window.__mxKbdGuard = {
     refocuses: function () { return refocuses; },
@@ -12303,11 +12281,15 @@ if (typeof module !== "undefined" && module.exports) {
   #bgImg { position: absolute; inset: 0; width: auto; height: auto; }
   header.dm, .footerRow { flex-shrink: 0; }
   #messages { flex: 1 1 auto; min-height: 0; }
+  /* chat longo: mensagem fora da tela não entra em layout/paint — é o que
+     fazia abrir o teclado custar caro no chat com histórico grande.
+     contain-intrinsic-size:auto lembra a altura real depois de renderizar. */
+  #messages .msg { content-visibility: auto; contain-intrinsic-size: auto 72px; }
   body.w2g-open:not(.stream) #w2gPane { flex: 0 0 auto; }
   body.w2g-open:not(.stream) .w2gStage {
     /* tamanho pela altura CHEIA (sem teclado): abrir o teclado não
        redimensiona o palco em loop — nada de pular/flicar/achatar */
-    width: min(100%, calc(var(--mx-full-vh, 100dvh) * 0.42 * 16 / 9));
+    width: min(100%, calc(100lvh * 0.42 * 16 / 9));
     height: auto; aspect-ratio: 16 / 9; max-height: none;
     margin: 0 auto; background: #000; position: relative;
   }
@@ -12379,7 +12361,7 @@ if (typeof module !== "undefined" && module.exports) {
     #messages { padding: 8px 14px 10px; }
     .footerRow { padding: 4px 10px calc(6px + env(safe-area-inset-bottom, 0px)); }
     body.w2g-open:not(.stream) .w2gStage {
-      width: min(76%, calc(var(--mx-vh, 100dvh) * 0.60 * 16 / 9));
+      width: min(76%, calc(100dvh * 0.60 * 16 / 9));
     }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage {
       width: min(100%, 164px);
