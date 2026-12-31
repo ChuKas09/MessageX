@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="13">
+<meta name="mx-version" content="14">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -225,7 +225,7 @@
   /* ===== LAYOUT ESTILO DM ===== */
   body { background: #1b242c; }
   #bgLayer { background: #1b242c; }
-  header.dm { background: transparent; padding: 10px 12px calc(10px + env(safe-area-inset-top, 0px)); min-height: 60px; gap: 10px; flex-wrap: nowrap; position: sticky; top: 0; z-index: 6; pointer-events: none; }
+  header.dm { background: transparent; padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px; min-height: 60px; gap: 10px; flex-wrap: nowrap; position: sticky; top: 0; z-index: 6; pointer-events: none; }
   header.dm > * { pointer-events: auto; }
   header.dm .back, header.dm .icon { background: rgba(42,55,66,.88); backdrop-filter: blur(10px); border-radius: 50%; width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(0,0,0,.35); flex-shrink: 0; }
   header.dm .peerGroup { display: flex; align-items: center; gap: 8px; background: rgba(42,55,66,.88); backdrop-filter: blur(10px); border-radius: 999px; padding: 4px 14px 4px 5px; min-width: 0; flex: 1 1 auto; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
@@ -1589,13 +1589,20 @@ let peerAlias = "";
 let gallery = [];
 let links = [];
 function currentPeerName() { return peerAlias || peerLabel || "Outra pessoa"; }
-function syncEmptyPeer() {
+let _emptyPeerState = null;
+function syncEmptyPeer(force) {
   const ep = $("emptyPeer");
   if (!ep) return;
-  const hasMsgs = !!messagesEl.querySelector(".msg, .sys");
+  const hasMsgs = !!(window.__mxRendered && window.__mxRendered.size) ||
+    !!messagesEl.querySelector(".msg, .sys");
+  const name = $("peerName").textContent || "Aguardando...";
+  const av = $("peerAvatar").src || "";
+  const key = (hasMsgs ? "1" : "0") + "|" + name + "|" + av;
+  if (!force && key === _emptyPeerState) return; /* envio nao paga isto */
+  _emptyPeerState = key;
   ep.classList.toggle("show", !hasMsgs);
-  $("emptyPeerAv").src = $("peerAvatar").src || letterAvatar(currentPeerName(), myColor);
-  $("emptyPeerName").textContent = $("peerName").textContent || "Aguardando...";
+  if (av) $("emptyPeerAv").src = av;
+  $("emptyPeerName").textContent = name;
 }
 function setHeader(name, avatar, sub) {
   if (name && name === peerLabel && peerAlias) name = peerAlias;
@@ -2392,9 +2399,13 @@ function attachReplyPreview(wrap, reply) {
   b.textContent = reply.name || "Mensagem";
   rp.appendChild(b);
   rp.appendChild(document.createTextNode(reply.text || ""));
-  rp.onclick = e => {
+  rp.onclick = async e => {
     e.stopPropagation();
-    const target = messagesEl.querySelector(`[data-id="${reply.id}"]`);
+    let target = window.__mxEl(reply.id);
+    for (let i = 0; !target && i < 30 && typeof window.__mxLoadOlder === "function"; i++) {
+      if (!(await window.__mxLoadOlder())) break;
+      target = window.__mxEl(reply.id);
+    }
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
       target.classList.add("hit");
@@ -2446,7 +2457,7 @@ REACTIONS.forEach(em => {
 $("reactClose").onclick = () => closeLayer("react");
 
 function addReaction(id, emoji, by) {
-  const wrap = messagesEl.querySelector(`[data-id="${id}"]`);
+  const wrap = window.__mxEl(id);
   if (!wrap) return;
   const chip = document.createElement("span");
   chip.className = "react-chip";
@@ -2456,7 +2467,7 @@ function addReaction(id, emoji, by) {
 }
 
 function removeReaction(id, by) {
-  const wrap = messagesEl.querySelector(`[data-id="${id}"]`);
+  const wrap = window.__mxEl(id);
   if (!wrap) return;
   const chip = [...wrap.querySelectorAll(".react-chip")].find(c => c.dataset.by === by);
   if (chip) chip.remove();
@@ -2560,18 +2571,33 @@ function isNearBottom() {
 function scrollToEnd() {
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
+/* Mapa id -> elemento renderizado: achar mensagem e O(1), sem varrer
+   o DOM inteiro a cada reacao/recibo/envio (era O(n) por operacao). */
+window.__mxRendered = window.__mxRendered || new Map();
+window.__mxEl = function (id) {
+  const el = window.__mxRendered.get(String(id));
+  if (el && el.parentNode) return el; /* fragmento de lote conta */
+  if (el) window.__mxRendered.delete(String(id));
+  return null;
+};
 function append(el) {
   /* mídia fora da tela não decodifica no caminho do teclado */
   el.querySelectorAll("img").forEach(im => { im.loading = "lazy"; im.decoding = "async"; });
   el.querySelectorAll("video").forEach(v => { if (!v.autoplay) v.preload = "metadata"; });
   el.querySelectorAll("audio").forEach(a => { a.preload = "none"; });
+  if (el.dataset && el.dataset.id) window.__mxRendered.set(String(el.dataset.id), el);
+  /* lote (restaurar/replay/pagina antiga): junta num fragmento e entra
+     de uma vez — sem scroll, sem syncEmpty, sem layout por mensagem */
+  if (window.__mxBatchFrag) { window.__mxBatchFrag.appendChild(el); return; }
   const stick = el.classList.contains("me") ||
-    (typeof window.__mxStickBottom === "function" ? window.__mxStickBottom() : isNearBottom());
-  messagesEl.appendChild(el);
+    (typeof window.__mxStickBottom === "function" ? window.__mxStickBottom() : true);
+  if (window.__mxPrependBefore && window.__mxPrependBefore.isConnected)
+    messagesEl.insertBefore(el, window.__mxPrependBefore);
+  else messagesEl.appendChild(el);
   const t = document.getElementById("typing");
-  if (t && t.childNodes.length) messagesEl.appendChild(t); /* digitando segue no fim */
-  syncEmptyPeer();
-  if (stick) scrollToEnd();
+  if (t && t.childNodes.length && !window.__mxPrependBefore) messagesEl.appendChild(t);
+  if (window.__mxRendered.size <= 2) syncEmptyPeer();
+  if (stick && !window.__mxPrependBefore) scrollToEnd();
 }
 /* fotos e vídeos mudam a altura depois de carregar: cola no fim no
    máximo 1x por frame, e só se já estava no fim */
@@ -2606,7 +2632,7 @@ function editMessage(wrap) {
 }
 
 function removeWithAnim(id) {
-  const wrap = messagesEl.querySelector(`[data-id="${id}"]`);
+  const wrap = window.__mxEl(id);
   if (!wrap) return;
   wrap.classList.add("out");
   setTimeout(() => { wrap.remove(); syncEmptyPeer(); }, 300);
@@ -4047,18 +4073,24 @@ const CHAT_HISTORY_STORAGE = "conversa-history-v1";
 let chatHistory = [];
 try { chatHistory = JSON.parse(localStorage.getItem(CHAT_HISTORY_STORAGE) || "[]"); } catch (e) { chatHistory = []; }
 
+let _histSaveTimer = 0;
 function recordHistory(kind, label, detail, url) {
   const entry = {
     id: newId(),
     kind: kind || "msg",
     label: String(label || ""),
-    detail: String(detail || ""),
+    detail: String(detail || "").slice(0, 500),
     url: url ? String(url) : "",
     at: Date.now()
   };
   chatHistory.unshift(entry);
   if (chatHistory.length > 300) chatHistory = chatHistory.slice(0, 300);
-  try { localStorage.setItem(CHAT_HISTORY_STORAGE, JSON.stringify(chatHistory)); } catch (e) {}
+  /* gravar o historico inteiro a cada mensagem era custo sincrono no
+     caminho do envio; agrupa e grava uma vez quando a rajada para */
+  clearTimeout(_histSaveTimer);
+  _histSaveTimer = setTimeout(() => {
+    try { localStorage.setItem(CHAT_HISTORY_STORAGE, JSON.stringify(chatHistory)); } catch (e) {}
+  }, 900);
 }
 
 function formatHistoryTime(ts) {
@@ -4216,20 +4248,42 @@ function renderSearch(body, onPick) {
     res.innerHTML = "";
     const q = inp.value.trim().toLowerCase();
     if (!q) return;
+    const achados = [];
     messagesEl.querySelectorAll(".msg").forEach(m => {
       const t = m.querySelector(".txt");
-      if (!t || !t.textContent.toLowerCase().includes(q)) return;
+      if (t && t.textContent.toLowerCase().includes(q))
+        achados.push({ id: m.dataset.id, texto: t.textContent,
+                       quem: m.querySelector(".who") ? m.querySelector(".who").textContent : "" });
+    });
+    /* janela de mensagens: o resto do historico vive em `salvas` */
+    try {
+      if (typeof salvas !== "undefined") salvas.forEach(m => {
+        if (achados.length >= 60 || window.__mxEl(m.id)) return;
+        const texto = m.tipo === "addText" ? String(m.args[3] || "")
+          : m.tipo === "appendAiMessage" ? String(m.args[2] || "") : "";
+        if (texto && texto.toLowerCase().includes(q))
+          achados.push({ id: m.id, texto, quem: String(m.args[1] || "") });
+      });
+    } catch (e) {}
+    achados.slice(0, 60).forEach(a => {
       const row = document.createElement("div");
       row.className = "pres";
-      row.textContent = t.textContent;
+      row.textContent = a.texto;
       const sm = document.createElement("small");
-      sm.textContent = " · " + (m.querySelector(".who") ? m.querySelector(".who").textContent : "");
+      sm.textContent = " · " + a.quem;
       row.appendChild(sm);
-      row.onclick = () => {
+      row.onclick = async () => {
         onPick();
-        m.scrollIntoView({ behavior: "smooth", block: "center" });
-        m.classList.add("hit");
-        setTimeout(() => m.classList.remove("hit"), 2000);
+        let m = window.__mxEl(a.id);
+        for (let i = 0; !m && i < 30 && typeof window.__mxLoadOlder === "function"; i++) {
+          if (!(await window.__mxLoadOlder())) break;
+          m = window.__mxEl(a.id);
+        }
+        if (m) {
+          m.scrollIntoView({ behavior: "smooth", block: "center" });
+          m.classList.add("hit");
+          setTimeout(() => m.classList.remove("hit"), 2000);
+        }
       };
       res.appendChild(row);
     });
@@ -5721,14 +5775,18 @@ function decorate(wrap) {
     watchSeen(wrap);
   }
 }
-new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
-  if (n.classList && n.classList.contains("msg")) { decorate(n); if ($("chatList").classList.contains("open")) renderChatList(); }
-}))).observe(messagesEl, { childList: true });
+new MutationObserver(list => {
+  let entrou = false;
+  list.forEach(m => m.addedNodes.forEach(n => {
+    if (n.classList && n.classList.contains("msg")) { decorate(n); entrou = true; }
+  }));
+  if (entrou && $("chatList").classList.contains("open")) renderChatList();
+}).observe(messagesEl, { childList: true });
 const _handleDataReceipt = handleData;
 handleData = function (msg) {
   if (msg.type !== "receipt") return _handleDataReceipt(msg);
   (msg.ids || []).forEach(id => {
-    const wrap = [...messagesEl.querySelectorAll(":scope > .msg.me")].find(el => el.dataset.id === String(id));
+    const wrap = window.__mxEl(id);
     if (wrap) setTicks(wrap, msg.read ? 2 : 1);
   });
 };
@@ -6134,8 +6192,10 @@ $("lbBack").onclick = () => { setStatusText(""); lobbyPagina("home"); };
     return c.textContent.trim() || "Mensagem";
   }
   function ultima(chat) {
-    const all = messagesEl.querySelectorAll(':scope > .msg[data-chat="' + chat + '"]');
-    const w = all[all.length - 1];
+    let w = null;
+    for (let n = messagesEl.lastElementChild; n; n = n.previousElementSibling) {
+      if (n.classList && n.classList.contains("msg") && n.dataset.chat === chat) { w = n; break; }
+    }
     const key = "conversa-previa-" + chat + "-" + (chat === "room" ? roomCode : "");
     try {
       if (!w) return JSON.parse(localStorage.getItem(key) || "null");
@@ -6169,7 +6229,7 @@ $("lbBack").onclick = () => { setStatusText(""); lobbyPagina("home"); };
   const novaSala = () => { openChat("room"); lobbyPagina("home"); $("lobby").style.display = ""; };
   renderChatList = function () {
     const box = $("clItems"), busca = $("clSearchInp").value.trim().toLowerCase();
-    const naoLidas = messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]:not(.me):not(.ia):not([data-seen])').length;
+    const naoLidas = typeof unreadRoom === "number" ? unreadRoom : 0;
     unreadRoom = naoLidas;
     const lista = [];
     if (roomCode) {
@@ -6451,14 +6511,14 @@ new MutationObserver(lista => lista.forEach(x => {
 })).observe(messagesEl, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-state"] });
 
 function restaurarUma(m) {
-  if (messagesEl.querySelector('[data-id="' + CSS.escape(m.id) + '"]')) return;
+  if (window.__mxRendered.has(String(m.id))) return;
   const historico = recordHistory, ai = renderingAi;
   recordHistory = () => {}; restaurando = true; renderingAi = m.sala === "ai";
   try {
     seenIds.add(m.args[0]);
     if (m.sala === "ai") privateIds.add(m.args[0]);
     desenhos[m.tipo](...m.args);
-    const wrap = messagesEl.querySelector('[data-id="' + CSS.escape(m.id) + '"]');
+    const wrap = window.__mxRendered.get(String(m.id));
     if (!wrap) return;
     /* cria a hora já pronta: assim não reenvia confirmação nem conta como não lida */
     if (!wrap.querySelector(".meta")) {
@@ -6477,15 +6537,85 @@ function restaurarUma(m) {
   } catch (e) { console.warn("Mensagem não restaurada", e); }
   finally { recordHistory = historico; restaurando = false; renderingAi = ai; }
 }
+/* JANELA DE MENSAGENS: o historico inteiro no DOM era o congelamento —
+   entrar no chat renderizava tudo de uma vez e cada envio pagava layout
+   em cima de milhares de nos. Agora so as ultimas entram na tela; o
+   resto fica em `salvas` e sobe em paginas ao rolar pra cima, sem
+   perder a posicao. Busca e responder carregam paginas ate achar. */
+const MX_JANELA = 90, MX_PAGINA = 60;
+let mxAntigas = { room: [], ai: [] };
+let mxCarregandoAntigas = false;
+const mxCedeFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+async function mxRenderLote(lista, antesDe) {
+  /* fragmento + lotes cedendo o frame: a interface nunca congela */
+  for (let i = 0; i < lista.length; i += 30) {
+    const frag = document.createDocumentFragment();
+    window.__mxBatchFrag = frag;
+    lista.slice(i, i + 30).forEach(m => restaurarUma(m));
+    window.__mxBatchFrag = null;
+    if (antesDe && antesDe.isConnected) messagesEl.insertBefore(frag, antesDe);
+    else messagesEl.appendChild(frag);
+    if (i + 30 < lista.length) await mxCedeFrame();
+  }
+}
+async function mxLoadOlder() {
+  if (mxCarregandoAntigas) return false;
+  const chat = (typeof currentChatKey !== "undefined" && currentChatKey === "ai") ? "ai" : "room";
+  const fila = mxAntigas[chat];
+  if (!fila || !fila.length) return false;
+  mxCarregandoAntigas = true;
+  try {
+    const pagina = fila.splice(Math.max(0, fila.length - MX_PAGINA));
+    const ancora = messagesEl.querySelector(':scope > .msg[data-chat="' + chat + '"]');
+    const alturaAntes = messagesEl.scrollHeight, topoAntes = messagesEl.scrollTop;
+    await mxRenderLote(pagina, ancora);
+    /* mantem o olho onde estava: compensa a altura que entrou acima */
+    messagesEl.scrollTop = topoAntes + (messagesEl.scrollHeight - alturaAntes);
+    return true;
+  } finally { mxCarregandoAntigas = false; }
+}
+window.__mxLoadOlder = mxLoadOlder;
+/* replay trouxe mais que a janela: excedente sai do DOM e entra na
+   fila de antigas (registro em salvas), voltando ao rolar pra cima */
+window.__mxPruneToWindow = function (roomMsgs) {
+  const excesso = roomMsgs.slice(0, roomMsgs.length - MX_JANELA);
+  const registros = [];
+  excesso.forEach(n => {
+    const m = salvas.get(n.dataset.id);
+    if (!m) return;
+    registros.push(m);
+    window.__mxRendered.delete(String(n.dataset.id));
+    n.remove();
+  });
+  if (registros.length) mxAntigas.room = registros.concat(mxAntigas.room);
+};
+window.__mxOlderRemaining = () => mxAntigas.room.length + mxAntigas.ai.length;
+messagesEl.addEventListener("scroll", () => {
+  if (messagesEl.scrollTop < 700) mxLoadOlder().catch(() => {});
+}, { passive: true });
 async function carregarSala(code) {
   const todas = await lerTodas();
-  todas.sort((a, b) => a.ts - b.ts).filter(m => m.sala === code || m.sala === "ai").forEach(m => { salvas.set(m.id, m); restaurarUma(m); });
+  const daSala = todas.sort((a, b) => a.ts - b.ts)
+    .filter(m => (m.sala === code || m.sala === "ai") && desenhos[m.tipo]);
+  daSala.forEach(m => salvas.set(m.id, m));
+  const room = daSala.filter(m => m.sala !== "ai");
+  const ai = daSala.filter(m => m.sala === "ai");
+  mxAntigas = {
+    room: room.slice(0, Math.max(0, room.length - MX_JANELA)),
+    ai: ai.slice(0, Math.max(0, ai.length - MX_JANELA))
+  };
+  const janela = daSala.filter(m =>
+    (m.sala === "ai" ? ai : room).indexOf(m) >=
+    Math.max(0, (m.sala === "ai" ? ai : room).length - MX_JANELA));
+  await mxRenderLote(janela, null);
+  syncEmptyPeer(true);
+  scrollToEnd();
 }
 async function apagarSalvas(code) {
   (await lerTodas()).filter(m => m.sala === code).forEach(m => remover(m.id));
 }
 const abrirHost = startHost, entrar = startGuest;
-const trocar = code => { messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]').forEach(n => { const m = salvas.get(n.dataset.id); if (m && m.sala !== code) n.remove(); }); carregarSala(code).catch(() => {}); };
+const trocar = code => { mxAntigas.room = []; messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]').forEach(n => { const m = salvas.get(n.dataset.id); if (m && m.sala !== code) { window.__mxRendered.delete(String(n.dataset.id)); n.remove(); } }); carregarSala(code).catch(() => {}); };
 startHost = code => { abrirHost(code); trocar(code); };
 startGuest = code => { entrar(code); trocar(code); };
 carregarSala((loadSession() || {}).code).catch(() => {});
@@ -6501,8 +6631,10 @@ carregarSala((loadSession() || {}).code).catch(() => {});
     return "há " + Math.floor(min / 1440) + " d";
   };
   function status() {
-    const all = messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]');
-    const w = all[all.length - 1];
+    let w = null;
+    for (let n = messagesEl.lastElementChild; n; n = n.previousElementSibling) {
+      if (n.classList && n.classList.contains("msg") && n.dataset.chat === "room") { w = n; break; }
+    }
     if (!w || !w.classList.contains("me") || w.classList.contains("ia")) return null;
     const m = salvas.get(w.dataset.id), tk = w.querySelector(".ticks");
     const st = tk ? Number(tk.dataset.state || 0) : 0;
@@ -6510,9 +6642,14 @@ carregarSala((loadSession() || {}).code).catch(() => {});
       : st === 1 ? "Enviado " + quando((m && m.ts) || Date.now()) : "Enviando…";
     return { w, st, texto };
   }
+  let vistoRaf = 0;
   function atualizar() {
+    if (vistoRaf) return;
+    vistoRaf = requestAnimationFrame(() => { vistoRaf = 0; atualizarAgora(); });
+  }
+  function atualizarAgora() {
     const s = status();
-    let el = messagesEl.querySelector(".visto");
+    let el = messagesEl.querySelector(":scope > .msg > .visto");
     if (!s) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement("div"); el.className = "visto"; }
     if (el.parentElement !== s.w) s.w.appendChild(el);
@@ -10669,8 +10806,14 @@ if (typeof module !== "undefined" && module.exports) {
       } catch (e) {}
     }, 300);
   }
+  var frameBytesCache = new WeakMap();
   function frameBytes(frame) {
-    try { return JSON.stringify(frame).length; } catch (e) { return 0; }
+    var cached = frameBytesCache.get(frame);
+    if (cached != null) return cached;
+    var n = 0;
+    try { n = JSON.stringify(frame).length; } catch (e) {}
+    frameBytesCache.set(frame, n);
+    return n;
   }
   function queueFrame(frame) {
     var bytes = frameBytes(frame);
@@ -10871,7 +11014,7 @@ if (typeof module !== "undefined" && module.exports) {
   function updateBadge() {
     try {
       if (!("setAppBadge" in navigator)) return;
-      var n = messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]:not(.me):not(.ia):not([data-seen])').length;
+      var n = typeof unreadRoom === "number" ? unreadRoom : 0;
       if (n > 0) navigator.setAppBadge(n); else if (navigator.clearAppBadge) navigator.clearAppBadge();
     } catch (e) {}
   }
@@ -11021,7 +11164,7 @@ if (typeof module !== "undefined" && module.exports) {
   function alreadyLocal(payload) {
     if (!payload || !payload.id) return false;
     if (typeof salvas !== "undefined" && salvas.has(String(payload.id))) return true;
-    return !!messagesEl.querySelector('[data-id="' + CSS.escape(String(payload.id)) + '"]');
+    return !!(window.__mxRendered && window.__mxRendered.has(String(payload.id)));
   }
   function patchTs(payload, createdAt) {
     if (!payload || !payload.id || !createdAt) return;
@@ -11031,20 +11174,21 @@ if (typeof module !== "undefined" && module.exports) {
       var m = salvas.get(String(payload.id));
       if (m && Math.abs((m.ts || 0) - ts) > 60000) { m.ts = ts; gravar(m); }
     } catch (e) {}
-    setTimeout(function () {
-      var wrap = messagesEl.querySelector('[data-id="' + CSS.escape(String(payload.id)) + '"]');
-      var meta = wrap && wrap.querySelector(".meta");
-      if (meta && meta.firstChild) meta.firstChild.textContent = fmtHHMM(ts);
-    }, 80);
+    var wrap = window.__mxEl && window.__mxEl(payload.id);
+    var meta = wrap && wrap.querySelector(".meta");
+    if (meta && meta.firstChild) meta.firstChild.textContent = fmtHHMM(ts);
   }
   function sortRoomMessages() {
     var msgs = Array.from(messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]'));
     if (msgs.length < 2) return;
-    msgs.sort(function (a, b) {
-      var ma = salvas.get(a.dataset.id), mb = salvas.get(b.dataset.id);
-      return ((ma && ma.ts) || 0) - ((mb && mb.ts) || 0);
-    });
-    msgs.forEach(function (el) { messagesEl.appendChild(el); });
+    var ts = function (el) { var m = salvas.get(el.dataset.id); return (m && m.ts) || 0; };
+    var ordenado = true;
+    for (var i = 1; i < msgs.length; i++) if (ts(msgs[i]) < ts(msgs[i - 1])) { ordenado = false; break; }
+    if (ordenado) return; /* caso comum: nada de re-anexar a lista inteira */
+    msgs.sort(function (a, b) { return ts(a) - ts(b); });
+    var frag = document.createDocumentFragment();
+    msgs.forEach(function (el) { frag.appendChild(el); });
+    messagesEl.appendChild(frag);
   }
 
   /* histórico do servidor: replay só do que não está neste aparelho,
@@ -11063,20 +11207,36 @@ if (typeof module !== "undefined" && module.exports) {
         if (beforeSeq != null && envs.length && pages < 5) return page();
       });
     }
-    return page().then(function () {
+    return page().then(async function () {
       collected.sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
       replaying = true;
       replayReceiptIds = [];
       var toastEl = $("toast"), toastWas = toastEl ? toastEl.className : "";
-      collected.forEach(function (env) {
-        if (!env || !env.payload) return;
-        var fromMe = me && env.from === me.id;
-        if (!fromMe && env.payload.type !== "mx-part" && alreadyLocal(env.payload)) return;
-        if (fromMe && env.payload.type !== "mx-part" && alreadyLocal(env.payload)) return;
-        try { receivePayload(env.payload, fromMe); } catch (e) {}
-        patchTs(env.payload, env.createdAt);
-      });
+      /* replay em lotes cedendo o frame: historico grande nao congela
+         a tela ao entrar; append em fragmento, sem layout por mensagem */
+      for (var i = 0; i < collected.length; i += 40) {
+        var frag = document.createDocumentFragment();
+        window.__mxBatchFrag = frag;
+        collected.slice(i, i + 40).forEach(function (env) {
+          if (!env || !env.payload) return;
+          var fromMe = me && env.from === me.id;
+          if (env.payload.type !== "mx-part" && alreadyLocal(env.payload)) return;
+          try { receivePayload(env.payload, fromMe); } catch (e) {}
+          patchTs(env.payload, env.createdAt);
+        });
+        window.__mxBatchFrag = null;
+        messagesEl.appendChild(frag);
+        if (i + 40 < collected.length)
+          await new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 0); }); });
+      }
       replaying = false;
+      /* poda pra janela: o que passou do fim sai do DOM (segue em
+         salvas e volta ao rolar pra cima) */
+      try {
+        var roomMsgs = Array.from(messagesEl.querySelectorAll(':scope > .msg[data-chat="room"]'));
+        if (roomMsgs.length > 120 && typeof window.__mxPruneToWindow === "function")
+          window.__mxPruneToWindow(roomMsgs);
+      } catch (e) {}
       if (replayBg) { var rb = replayBg; replayBg = null; try { handleData(rb); } catch (e) {} }
       if (toastEl) toastEl.className = toastWas; /* toast de replay não aparece */
       var ids = Array.from(new Set(replayReceiptIds));
@@ -12280,6 +12440,9 @@ if (typeof module !== "undefined" && module.exports) {
   }
   #bgImg { position: absolute; inset: 0; width: auto; height: auto; }
   header.dm, .footerRow { flex-shrink: 0; }
+  /* cabecalho inteiro abaixo da barra de status (retrato e paisagem;
+     na casca APK o inset nativo tambem empurra, sem duplicar no site) */
+  header.dm { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
   #messages { flex: 1 1 auto; min-height: 0; }
   /* chat longo: mensagem fora da tela não entra em layout/paint — é o que
      fazia abrir o teclado custar caro no chat com histórico grande.
