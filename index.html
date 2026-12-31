@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="16">
+<meta name="mx-version" content="17">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12867,6 +12867,371 @@ window.__mxBack = function () {
   } catch (e) {}
   return "";
 };
+</script>
+<!-- ===== Editor ao vivo de layout e player (2.7v) =====
+     Ele ajusta ele mesmo, testando na hora, em vez de medidas a cegas.
+     Painel no menu + ("Ajustar layout"), sliders aplicam ao vivo com a
+     conversa/W2G visiveis, valores salvos SO neste aparelho (localStorage),
+     limites seguros em cada controle, desfazer e voltar ao padrao.
+     Painel fechado nao custa nada: so os valores salvos viram CSS uma vez
+     no boot; variavel so muda durante o ajuste. -->
+<style>
+  /* valores padrao = visual atual (2.6v); o editor so sobrescreve a var */
+  :root {
+    --mx-ed-player-w: 100%; --mx-ed-player-cap: 0.50; --mx-ed-player-x: 50;
+    --mx-ed-player-top: 0px; --mx-ed-kbd-w: 248px; --mx-ed-stream-chat: 300px;
+    --mx-ed-head-x: 0px; --mx-ed-head-h: 0px; --mx-ed-head-icon: 40px;
+    --mx-ed-composer-icon: 40px;
+  }
+  body.w2g-open:not(.stream) .w2gStage {
+    width: min(var(--mx-ed-player-w), calc(100lvh * var(--mx-ed-player-cap) * 16 / 9));
+    margin-left: calc((100% - min(var(--mx-ed-player-w), calc(100lvh * var(--mx-ed-player-cap) * 16 / 9))) * var(--mx-ed-player-x) / 100);
+    margin-right: 0; margin-top: var(--mx-ed-player-top);
+  }
+  body.mx-kbd.w2g-open:not(.stream) .w2gStage {
+    width: min(100%, var(--mx-ed-kbd-w));
+    margin-left: calc((100% - min(100%, var(--mx-ed-kbd-w))) * var(--mx-ed-player-x) / 100);
+  }
+  body.mx-link-focus.w2g-open:not(.stream) .w2gStage { width: min(100%, 164px); margin-left: auto; margin-right: auto; }
+  @media (orientation: landscape) and (max-height: 560px) {
+    body.w2g-open:not(.stream) .w2gStage {
+      width: min(var(--mx-ed-player-w), calc(100dvh * 0.68 * 16 / 9));
+      margin-left: calc((100% - min(var(--mx-ed-player-w), calc(100dvh * 0.68 * 16 / 9))) * var(--mx-ed-player-x) / 100);
+    }
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage { width: min(100%, 164px); margin-left: auto; margin-right: auto; }
+    body.stream #streamChat { width: clamp(200px, var(--mx-ed-stream-chat), 42vw); }
+    body.stream #w2gPane { right: clamp(200px, var(--mx-ed-stream-chat), 42vw); }
+  }
+  header.dm { min-height: calc(68px + var(--mx-ed-head-h) + env(safe-area-inset-top, 0px)); }
+  body.w2g-open header.dm { min-height: calc(42px + var(--mx-ed-head-h) + env(safe-area-inset-top, 0px)); }
+  header.dm .peerGroup { left: calc(50% + var(--mx-ed-head-x)); }
+  header.dm .back, header.dm .icon { width: var(--mx-ed-head-icon); height: var(--mx-ed-head-icon); }
+  header.dm .icon svg, header.dm .back svg {
+    width: calc(var(--mx-ed-head-icon) * 0.55); height: calc(var(--mx-ed-head-icon) * 0.55);
+  }
+  .pill .camCircle, .pill .ib, .pill .sendBtn {
+    width: var(--mx-ed-composer-icon); height: var(--mx-ed-composer-icon);
+  }
+  .pill .ib svg { width: calc(var(--mx-ed-composer-icon) * 0.65); height: calc(var(--mx-ed-composer-icon) * 0.65); }
+  .pill .camCircle svg { width: calc(var(--mx-ed-composer-icon) * 0.6); height: calc(var(--mx-ed-composer-icon) * 0.6); }
+  @media (orientation: landscape) and (max-height: 560px) {
+    header.dm { min-height: calc(48px + var(--mx-ed-head-h) + env(safe-area-inset-top, 0px)); }
+    body.w2g-open header.dm { min-height: calc(48px + var(--mx-ed-head-h) + env(safe-area-inset-top, 0px)); }
+  }
+  /* painel do editor: folha baixa (ou alta), nao cobre player/cabecalho */
+  #mxEdPanel {
+    position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    z-index: 90; display: none; flex-direction: column;
+    max-height: 46dvh; background: rgba(27,36,44,.97); color: #fff;
+    border: 1px solid rgba(255,255,255,.16); border-radius: 18px;
+    box-shadow: 0 10px 34px rgba(0,0,0,.55); overflow: hidden;
+  }
+  #mxEdPanel.open { display: flex; }
+  #mxEdPanel.dockTop { bottom: auto; top: calc(8px + env(safe-area-inset-top, 0px)); }
+  #mxEdPanel.collapsed .mxEdBody { display: none; }
+  .mxEdHead { display: flex; align-items: center; gap: 6px; padding: 10px 12px 6px; }
+  .mxEdHead b { font-size: 15px; margin-right: auto; }
+  .mxEdHead button, .mxEdFoot button {
+    border: 0; border-radius: 999px; background: rgba(255,255,255,.13); color: #fff;
+    min-height: 36px; padding: 6px 12px; font-weight: 700; font-size: 13px; cursor: pointer;
+  }
+  .mxEdBody { overflow-y: auto; padding: 2px 14px 10px; -webkit-overflow-scrolling: touch; }
+  .mxEdSec { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+    color: rgba(255,255,255,.55); margin: 12px 0 2px; }
+  .mxEdRow { padding: 5px 0 2px; }
+  .mxEdRow label { display: flex; justify-content: space-between; font-size: 14px; }
+  .mxEdRow label b { color: #7dd3fc; font-variant-numeric: tabular-nums; }
+  .mxEdRow input[type=range] { width: 100%; height: 34px; accent-color: #0095f6; margin: 0; }
+  .mxEdHint { font-size: 12.5px; color: rgba(255,255,255,.62); margin: 8px 0 0; line-height: 1.45; }
+  .mxEdFoot { display: flex; gap: 8px; padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); flex-wrap: wrap; }
+  .mxEdFoot button { flex: 1 1 auto; }
+  .mxEdFoot button:disabled { opacity: .4; }
+  #mxEdIo { display: none; width: 100%; box-sizing: border-box; min-height: 64px; margin-top: 8px;
+    border-radius: 12px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.07);
+    color: #fff; font-size: 13px; padding: 10px; }
+  #mxEdIo.open { display: block; }
+  /* alcas de arrastar, so no modo de ajuste */
+  #mxEdStageHandle {
+    position: absolute; right: 0; bottom: 0; width: 44px; height: 44px; z-index: 30;
+    display: none; touch-action: none; cursor: nwse-resize;
+    background: linear-gradient(135deg, transparent 55%, rgba(0,149,246,.85) 56%);
+    border-bottom-right-radius: 6px;
+  }
+  body.mx-adjusting.w2g-open:not(.stream) #mxEdStageHandle { display: block; }
+  body.mx-adjusting .w2gStage { outline: 2px dashed rgba(0,149,246,.8); outline-offset: -2px; }
+  body.mx-adjusting header.dm .peerGroup { outline: 2px dashed rgba(0,149,246,.8); outline-offset: 2px; touch-action: pan-y; }
+</style>
+<script>
+(function () {
+  "use strict";
+  var KEY = "mx-layout-live-v1";
+  /* limites seguros: nenhum valor esconde composer/cabecalho nem trava a tela */
+  var SPEC = {
+    playerW:      { min: 55,  max: 100, def: 100, unit: "%",  label: "Largura do player", sec: "Player (YouTube / W2G)" },
+    playerCap:    { min: 28,  max: 65,  def: 50,  unit: "%",  label: "Altura máxima do player" },
+    playerX:      { min: 0,   max: 100, def: 50,  unit: "%",  label: "Posição horizontal do player" },
+    playerTop:    { min: 0,   max: 40,  def: 0,   unit: "px", label: "Espaço acima do player" },
+    kbdW:         { min: 140, max: 320, def: 248, unit: "px", label: "Player com teclado aberto" },
+    streamChat:   { min: 200, max: 360, def: 300, unit: "px", label: "Conversa no Stream (deitado)" },
+    headX:        { min: -60, max: 60,  def: 0,   unit: "px", label: "Centro do nome no topo", sec: "Layout" },
+    headH:        { min: -8,  max: 24,  def: 0,   unit: "px", label: "Altura do cabeçalho" },
+    headIcon:     { min: 32,  max: 48,  def: 40,  unit: "px", label: "Botões do cabeçalho" },
+    composerIcon: { min: 32,  max: 48,  def: 40,  unit: "px", label: "Ícones do campo de mensagem" },
+    msgGap:       { min: 2,   max: 24,  def: 12,  unit: "px", label: "Espaço entre mensagens" },
+    fontSize:     { min: 13,  max: 19,  def: 15,  unit: "px", label: "Tamanho do texto" },
+    maxWidth:     { min: 55,  max: 92,  def: 78,  unit: "%",  label: "Largura máxima das bolhas" }
+  };
+  function clampVal(k, v) {
+    var s = SPEC[k]; if (!s) return v;
+    var n = Number(v); if (!isFinite(n)) return s.def;
+    return Math.min(s.max, Math.max(s.min, Math.round(n)));
+  }
+  function defaults() { var o = {}; for (var k in SPEC) o[k] = SPEC[k].def; return o; }
+  function sanitize(raw) {
+    var o = defaults(); if (!raw || typeof raw !== "object") return o;
+    for (var k in SPEC) if (raw[k] !== undefined) o[k] = clampVal(k, raw[k]);
+    return o;
+  }
+  function load() {
+    try { return sanitize(JSON.parse(localStorage.getItem(KEY) || "null")); }
+    catch (e) { return defaults(); }
+  }
+  var state = load();
+  var undoStack = [];
+  var panel = null, inputs = {}, values = {}, undoBtn = null;
+
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+  function syncChatFields() {
+    /* espacamento/fonte/bolha moram no ajuste de chat que ja existia:
+       grava la tambem pra mensagem nova nascer no tamanho escolhido */
+    try {
+      var raw = JSON.parse(localStorage.getItem("conversa-local-layout-v1") || "null") || {};
+      raw.msgGap = state.msgGap; raw.fontSize = state.fontSize; raw.maxWidth = state.maxWidth;
+      localStorage.setItem("conversa-local-layout-v1", JSON.stringify(raw));
+    } catch (e) {}
+    if (typeof applyChatLayout === "function") { try { applyChatLayout(); } catch (e) {} }
+  }
+  var chatRaf = 0;
+  function apply() {
+    var r = document.documentElement.style;
+    r.setProperty("--mx-ed-player-w", state.playerW + "%");
+    r.setProperty("--mx-ed-player-cap", String(state.playerCap / 100));
+    r.setProperty("--mx-ed-player-x", String(state.playerX));
+    r.setProperty("--mx-ed-player-top", state.playerTop + "px");
+    r.setProperty("--mx-ed-kbd-w", state.kbdW + "px");
+    r.setProperty("--mx-ed-stream-chat", state.streamChat + "px");
+    r.setProperty("--mx-ed-head-x", state.headX + "px");
+    r.setProperty("--mx-ed-head-h", state.headH + "px");
+    r.setProperty("--mx-ed-head-icon", state.headIcon + "px");
+    r.setProperty("--mx-ed-composer-icon", state.composerIcon + "px");
+    if (!chatRaf) chatRaf = requestAnimationFrame(function () { chatRaf = 0; syncChatFields(); });
+  }
+  function refreshPanel() {
+    for (var k in SPEC) {
+      if (inputs[k]) inputs[k].value = state[k];
+      if (values[k]) values[k].textContent = state[k] + SPEC[k].unit;
+    }
+    if (undoBtn) undoBtn.disabled = !undoStack.length;
+  }
+  function setVal(k, v, saveNow) {
+    state[k] = clampVal(k, v);
+    apply(); refreshPanel();
+    if (saveNow) save();
+  }
+  function pushUndo(snapshot) {
+    undoStack.push(snapshot);
+    if (undoStack.length > 30) undoStack.shift();
+    if (undoBtn) undoBtn.disabled = false;
+  }
+
+  function buildPanel() {
+    panel = document.createElement("div");
+    panel.id = "mxEdPanel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "Ajustar layout");
+    var html = '<div class="mxEdHead"><b>Ajustar layout</b>' +
+      '<button type="button" id="mxEdDock">Mover p/ cima</button>' +
+      '<button type="button" id="mxEdCollapse">Recolher</button>' +
+      '<button type="button" id="mxEdClose">Fechar</button></div>' +
+      '<div class="mxEdBody">';
+    for (var k in SPEC) {
+      var s = SPEC[k];
+      if (s.sec) html += '<div class="mxEdSec">' + s.sec + '</div>';
+      html += '<div class="mxEdRow"><label><span>' + s.label + '</span><b id="mxEdV-' + k + '"></b></label>' +
+        '<input type="range" id="mxEdR-' + k + '" min="' + s.min + '" max="' + s.max + '" step="1" value="' + state[k] + '"></div>';
+    }
+    html += '<p class="mxEdHint">Mexeu, mudou na hora — com a conversa e o vídeo visíveis atrás. ' +
+      'Com o painel aberto dá pra <b>arrastar o canto azul do player</b> pra redimensionar e ' +
+      '<b>arrastar o nome no topo</b> pros lados. Fica salvo só neste aparelho; o padrão da outra pessoa não muda.</p>' +
+      '<textarea id="mxEdIo" placeholder="Cole aqui os ajustes copiados de outro aparelho"></textarea></div>' +
+      '<div class="mxEdFoot">' +
+      '<button type="button" id="mxEdUndo">Desfazer</button>' +
+      '<button type="button" id="mxEdReset">Voltar ao padrão</button>' +
+      '<button type="button" id="mxEdCopy">Copiar ajustes</button>' +
+      '<button type="button" id="mxEdPaste">Colar ajustes</button></div>';
+    panel.innerHTML = html;
+    document.body.appendChild(panel);
+
+    Object.keys(SPEC).forEach(function (k) {
+      var inp = panel.querySelector("#mxEdR-" + k);
+      inputs[k] = inp; values[k] = panel.querySelector("#mxEdV-" + k);
+      var before = null;
+      inp.addEventListener("pointerdown", function () { before = JSON.stringify(state); });
+      inp.addEventListener("focus", function () { if (before === null) before = JSON.stringify(state); });
+      inp.addEventListener("input", function () { setVal(k, inp.value, false); });
+      inp.addEventListener("change", function () {
+        if (before !== null && before !== JSON.stringify(state)) pushUndo(before);
+        before = null; save(); refreshPanel();
+      });
+    });
+
+    undoBtn = panel.querySelector("#mxEdUndo");
+    undoBtn.onclick = function () {
+      var prev = undoStack.pop(); if (!prev) return;
+      state = sanitize(JSON.parse(prev)); apply(); save(); refreshPanel();
+    };
+    panel.querySelector("#mxEdReset").onclick = function () {
+      pushUndo(JSON.stringify(state));
+      state = defaults(); apply(); save(); refreshPanel();
+    };
+    var io = panel.querySelector("#mxEdIo");
+    panel.querySelector("#mxEdCopy").onclick = function () {
+      io.classList.add("open"); io.value = JSON.stringify(state); io.select();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(io.value).then(function () {
+          if (typeof toast === "function") toast("Ajustes copiados");
+        }, function () {});
+      }
+    };
+    panel.querySelector("#mxEdPaste").onclick = function () {
+      if (!io.classList.contains("open") || !io.value.trim()) {
+        io.classList.add("open"); io.value = ""; io.focus(); return;
+      }
+      try {
+        var parsed = sanitize(JSON.parse(io.value));
+        pushUndo(JSON.stringify(state));
+        state = parsed; apply(); save(); refreshPanel();
+        if (typeof toast === "function") toast("Ajustes aplicados neste aparelho");
+      } catch (e) {
+        if (typeof toast === "function") toast("Não entendi esse texto de ajustes");
+      }
+    };
+    var dock = panel.querySelector("#mxEdDock");
+    dock.onclick = function () {
+      var top = panel.classList.toggle("dockTop");
+      dock.textContent = top ? "Mover p/ baixo" : "Mover p/ cima";
+    };
+    var collapse = panel.querySelector("#mxEdCollapse");
+    collapse.onclick = function () {
+      var c = panel.classList.toggle("collapsed");
+      collapse.textContent = c ? "Expandir" : "Recolher";
+    };
+    panel.querySelector("#mxEdClose").onclick = closePanel;
+    refreshPanel();
+  }
+
+  function ensureStageHandle() {
+    var stage = document.querySelector(".w2gStage");
+    if (!stage || document.getElementById("mxEdStageHandle")) return;
+    var h = document.createElement("div");
+    h.id = "mxEdStageHandle";
+    h.title = "Arrastar pra redimensionar o player";
+    stage.appendChild(h);
+    var drag = null;
+    h.addEventListener("pointerdown", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      drag = { x: e.clientX, y: e.clientY, w: state.playerW, cap: state.playerCap, before: JSON.stringify(state) };
+      h.setPointerCapture(e.pointerId);
+    });
+    h.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      state.playerW = clampVal("playerW", drag.w + (e.clientX - drag.x) / window.innerWidth * 100);
+      state.playerCap = clampVal("playerCap", drag.cap + (e.clientY - drag.y) / window.innerHeight * 100);
+      apply(); refreshPanel();
+    });
+    function end() {
+      if (!drag) return;
+      if (drag.before !== JSON.stringify(state)) pushUndo(drag.before);
+      drag = null; save(); refreshPanel();
+    }
+    h.addEventListener("pointerup", end);
+    h.addEventListener("pointercancel", end);
+  }
+
+  function ensureHeadDrag() {
+    var peer = document.querySelector("header.dm .peerGroup");
+    if (!peer || peer.dataset.mxEdDrag) return;
+    peer.dataset.mxEdDrag = "1";
+    var drag = null, moved = false;
+    peer.addEventListener("pointerdown", function (e) {
+      if (!document.body.classList.contains("mx-adjusting")) return;
+      drag = { x: e.clientX, headX: state.headX, before: JSON.stringify(state) };
+      moved = false;
+    });
+    peer.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      var dx = e.clientX - drag.x;
+      if (Math.abs(dx) > 4) moved = true;
+      if (moved) { state.headX = clampVal("headX", drag.headX + dx); apply(); refreshPanel(); }
+    });
+    function end() {
+      if (!drag) return;
+      if (drag.before !== JSON.stringify(state)) { pushUndo(drag.before); save(); }
+      drag = null;
+      if (moved) setTimeout(function () { moved = false; }, 50);
+    }
+    peer.addEventListener("pointerup", end);
+    peer.addEventListener("pointercancel", end);
+    peer.addEventListener("click", function (e) {
+      if (moved || document.body.classList.contains("mx-adjusting")) {
+        e.preventDefault(); e.stopPropagation();
+      }
+    }, true);
+  }
+
+  function openPanel() {
+    if (!panel) buildPanel();
+    ensureStageHandle(); ensureHeadDrag();
+    panel.classList.add("open");
+    document.body.classList.add("mx-adjusting");
+    refreshPanel();
+  }
+  function closePanel() {
+    if (panel) panel.classList.remove("open");
+    document.body.classList.remove("mx-adjusting");
+    save();
+  }
+  window.__mxLayoutLive = {
+    SPEC: SPEC, defaults: defaults, sanitize: sanitize, clampVal: clampVal,
+    get: function () { return JSON.parse(JSON.stringify(state)); },
+    open: openPanel, close: closePanel,
+    isOpen: function () { return !!(panel && panel.classList.contains("open")); }
+  };
+
+  /* entrada no menu + da conversa */
+  var menu = document.getElementById("plusMenu");
+  if (menu && !document.getElementById("plusLayout")) {
+    var btn = document.createElement("button");
+    btn.type = "button"; btn.id = "plusLayout";
+    btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg><span>Ajustar layout</span>';
+    btn.onclick = function () {
+      if (typeof closeLayer === "function") closeLayer("plus");
+      openPanel();
+    };
+    var closeBtn = menu.querySelector(".menuX");
+    if (closeBtn) menu.insertBefore(btn, closeBtn); else menu.appendChild(btn);
+  }
+
+  /* voltar fecha o painel antes de qualquer outra camada */
+  var prevBack = window.__mxBack;
+  window.__mxBack = function () {
+    if (window.__mxLayoutLive.isOpen()) { closePanel(); return "ajuste"; }
+    return prevBack ? prevBack() : "";
+  };
+
+  /* boot: valores salvos viram CSS uma vez; padrao nao muda nada */
+  apply();
+})();
 </script>
 </body>
 </html>
