@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="11">
+<meta name="mx-version" content="12">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -4987,6 +4987,7 @@ let w2gReady = false;
 let w2gPendingId = null;
 let w2gRemote = false;
 let w2gCurrentId = "";
+let w2gHasPlayed = false; /* capa só sai quando toca de verdade */
 
 function extractYouTubeId(raw) {
   const s = String(raw || "").trim();
@@ -5135,7 +5136,9 @@ function ensureW2gPlayer() {
         w2gApplyPending();
       },
       onStateChange: e => {
-        if (e.data === YT.PlayerState.PLAYING) w2gThumbHide();
+        if (e.data === YT.PlayerState.PLAYING) { w2gHasPlayed = true; w2gThumbHide(); }
+        /* pausado/cued antes de tocar: capa volta — nunca palco preto com logo */
+        if (!w2gHasPlayed && w2gCurrentId && (e.data === YT.PlayerState.PAUSED || e.data === YT.PlayerState.CUED)) w2gThumb(w2gCurrentId);
         if (w2gRemote || !conn || !conn.open) return;
         const t = w2gPlayer ? (w2gPlayer.getCurrentTime() || 0) : 0;
         if (e.data === YT.PlayerState.PLAYING) {
@@ -5200,6 +5203,7 @@ function closeW2g(remote) {
 function loadW2gVideo(videoId, remote, time, playing) {
   if (!videoId) return;
   w2gCurrentId = videoId;
+  w2gHasPlayed = false;
   if (typeof setW2gMode === "function") setW2gMode("yt", true);
   openW2g(true);
   w2gThumb(videoId); /* capa visível enquanto carrega: nunca tela preta */
@@ -12185,7 +12189,13 @@ if (typeof module !== "undefined" && module.exports) {
       apply._top = top;
       document.documentElement.style.setProperty("--mx-top", top + "px");
     }
-    var kbd = (fullH > 0 && h < fullH * 0.82) || !!focusedInput;
+    /* foco preso NÃO é teclado: campo focado sem o viewport encolher
+       (foco esquecido, teclado fechado por fora) achatava o palco
+       sozinho, sem ação nenhuma. Teclado = viewport encolheu de
+       verdade, ou foco acabou de acontecer (antecipa a subida). */
+    if (focusedInput && document.activeElement !== focusedInput) focusedInput = null;
+    var kbd = (fullH > 0 && h < fullH * 0.82) ||
+      (!!focusedInput && Date.now() - focusAt < 1500);
     document.body.classList.toggle("mx-kbd", kbd);
     document.body.classList.toggle("mx-link-focus",
       !!(focusedInput && focusedInput.id === "w2gInput"));
@@ -12247,12 +12257,10 @@ if (typeof module !== "undefined" && module.exports) {
   /* coalesce por frame: dezenas de eventos da animação do teclado viram
      uma publicação por frame, no frame seguinte ao evento — sem debounce,
      sem timer, sem correr atrás do teclado */
-  var rafPending = false;
-  function schedule() {
-    if (rafPending) return;
-    rafPending = true;
-    requestAnimationFrame(function () { rafPending = false; apply(); });
-  }
+  /* sem coalescência: aplica direto no evento do visualViewport.
+     O rAF somava um frame de atraso percebido; apply() é barato e o
+     palco tem altura fixa/cheia, então não volta o flicker. */
+  function schedule() { apply(); }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", schedule);
     window.visualViewport.addEventListener("scroll", schedule);
@@ -12276,8 +12284,12 @@ if (typeof module !== "undefined" && module.exports) {
 <style>
   html { height: 100%; overscroll-behavior: none; background: #1b242c; }
   body {
-    position: fixed; left: 0; right: 0;
-    top: var(--mx-top, 0px); height: var(--mx-vh, 100dvh);
+    position: fixed; left: 0; right: 0; top: 0;
+    /* altura NATIVA: com interactive-widget=resizes-content o próprio
+       navegador encolhe o dvh junto com o teclado, sem esperar o JS
+       publicar variável — some o atraso site-vs-teclado. A guarda JS
+       segue só pra classe mx-kbd e compensação de offset no stream. */
+    height: 100dvh;
     overflow: hidden; overscroll-behavior: none;
     /* cor do app, não preto puro: resíduo de área atrás do teclado não
        vira "espação preto"; e nenhuma transição de altura/top — o app
@@ -12310,15 +12322,19 @@ if (typeof module !== "undefined" && module.exports) {
      subia e descia sozinho (bug do "Cole um link") */
   body.mx-kbd.w2g-open:not(.stream):not(.mx-link-focus) .w2gBar { display: none; }
   body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-    /* faixa de altura FIXA com teclado: não depende do viewport animando */
-    height: 126px;
-    width: min(100%, calc(126px * 16 / 9));
-    aspect-ratio: auto; max-width: 100%;
+    /* faixa com teclado: LARGURA fixa e proporção 16:9 travada —
+       altura fixa com aspect-ratio:auto achatava o player */
+    width: min(100%, 224px);
+    height: auto; aspect-ratio: 16 / 9; max-width: 100%;
   }
   body.mx-link-focus.w2g-open:not(.stream) .w2gStage {
-    height: 92px;
-    width: min(100%, calc(92px * 16 / 9));
+    width: min(100%, 164px);
+    height: auto; aspect-ratio: 16 / 9;
   }
+  /* palco sempre no fluxo, no topo da conversa: nunca janelinha
+     flutuante dentro das mensagens */
+  #w2gPane { flex: 0 0 auto; }
+  .w2gStage { position: relative; overflow: hidden; flex: none; }
   /* barra do W2G sempre acima do palco e tocável; palco/capa nunca
      interceptam toque nela. Em tela estreita a caixa do link ganha a
      linha inteira (antes ficava espremida entre abas e botões, com fonte
@@ -12326,7 +12342,7 @@ if (typeof module !== "undefined" && module.exports) {
   #w2gPane { position: relative; }
   .w2gBar { position: relative; z-index: 8; flex-wrap: wrap; row-gap: 6px; }
   .w2gStage { z-index: 0; }
-  .w2gField { order: 3; flex: 1 1 100%; min-height: 48px; touch-action: manipulation; }
+  .w2gField { display: none !important; } /* caixa inline aposentada: link vai pela conversa/folha grande */
   .w2gField input { font-size: 16px !important; min-height: 44px; }
   .w2gField #w2gLoad { min-height: 44px; padding: 7px 18px !important; }
   .w2gTabs { order: 1; }
@@ -12353,7 +12369,7 @@ if (typeof module !== "undefined" && module.exports) {
      deitado: vídeo grande à esquerda, conversa à direita, presos à área
      visível (--mx-vh/--mx-top) pra teclado não deixar pretão. */
   body.stream #w2gPane, body.stream #streamChat {
-    top: var(--mx-top, 0px); height: var(--mx-vh, 100dvh);
+    top: 0; height: 100dvh;
   }
   body.stream .footerRow #galleryBtn { display: none; }
   @media (orientation: landscape) and (max-height: 560px) {
@@ -12366,8 +12382,8 @@ if (typeof module !== "undefined" && module.exports) {
       width: min(76%, calc(var(--mx-vh, 100dvh) * 0.60 * 16 / 9));
     }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-      height: 92px;
-      width: min(100%, calc(92px * 16 / 9));
+      width: min(100%, 164px);
+      height: auto; aspect-ratio: 16 / 9;
     }
     body.stream #streamChat { width: clamp(240px, 32vw, 320px); }
     body.stream #w2gPane { right: clamp(240px, 32vw, 320px); }
@@ -12375,7 +12391,7 @@ if (typeof module !== "undefined" && module.exports) {
     #mxVersionBadge { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
   }
 </style>
-<!-- ===== Selo de versão no cantinho (mx 11 -> 2.1v) ===== -->
+<!-- ===== Selo de versão no cantinho (mx 12 -> 2.2v) ===== -->
 <style>
   #mxVersionBadge {
     position: fixed; right: 8px; bottom: calc(74px + env(safe-area-inset-bottom, 0px));
@@ -12403,5 +12419,121 @@ if (typeof module !== "undefined" && module.exports) {
 })();
 </script>
 
+
+<!-- ===== W2G sem caixa inline (2.2v): link pela conversa ou folha grande =====
+     A caixa de URL inline brigou com teclado/player por 4 versões.
+     Caminho principal: colar o link no campo de mensagem e enviar —
+     a mensagem vai normal e o W2G abre com o vídeo pros dois.
+     Reserva: menu + > W2G abre folha grande com campo gigante e
+     botão de colar da área de transferência. -->
+<style>
+  #mxW2gSheet { position: fixed; inset: 0; z-index: 80; display: none;
+    align-items: flex-end; background: rgba(0,0,0,.55); }
+  #mxW2gSheet.open { display: flex; }
+  #mxW2gSheet .sheet { width: 100%; background: #1b242c; color: #fff;
+    border-radius: 20px 20px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom,0px));
+    display: flex; flex-direction: column; gap: 12px; }
+  #mxW2gSheet h3 { margin: 0; font-size: 18px; }
+  #mxW2gSheet p { margin: 0; color: rgba(255,255,255,.7); font-size: 14px; }
+  #mxW2gSheet textarea { width: 100%; min-height: 84px; font-size: 16px;
+    border-radius: 14px; border: 1px solid rgba(255,255,255,.25);
+    background: rgba(255,255,255,.07); color: #fff; padding: 14px; box-sizing: border-box; }
+  #mxW2gSheet .row { display: flex; gap: 10px; }
+  #mxW2gSheet button { flex: 1; min-height: 52px; border-radius: 999px; border: 0;
+    font-size: 16px; font-weight: 700; cursor: pointer; }
+  #mxW2gPaste { background: rgba(255,255,255,.14); color: #fff; }
+  #mxW2gGo { background: #7c3aed; color: #fff; }
+  #mxW2gCancel { background: none; color: rgba(255,255,255,.7); min-height: 40px; }
+</style>
+<script>
+(function () {
+  function videoFromText(text) {
+    var t = String(text || "").trim();
+    if (!/^https?:\/\/\S+$/.test(t)) return null; /* só link sozinho */
+    if (typeof extractYouTubeId === "function" && extractYouTubeId(t))
+      return { kind: "yt", id: extractYouTubeId(t) };
+    if (/\.(mp4|webm|ogg|m3u8)(\?|#|$)/i.test(t)) return { kind: "web", url: t };
+    return null;
+  }
+  function openVideo(v) {
+    if (!v) return false;
+    if (v.kind === "yt" && typeof loadW2gVideo === "function") { loadW2gVideo(v.id, false); return true; }
+    if (v.kind === "web" && typeof loadW2gWeb === "function") { loadW2gWeb(v.url, false, 0, true); return true; }
+    return false;
+  }
+  window.__mxW2gVideoFromText = videoFromText;
+
+  /* caminho principal: link enviado na conversa abre o W2G pros dois.
+     A mensagem segue o fluxo normal (histórico); o vídeo abre logo depois. */
+  var form = document.getElementById("form");
+  if (form) form.addEventListener("submit", function () {
+    var inp = document.getElementById("msgInput");
+    var v = videoFromText(inp && inp.value);
+    if (!v) return;
+    setTimeout(function () {
+      if (openVideo(v) && typeof toast === "function")
+        toast("Assistindo juntos ▶");
+    }, 80);
+  }, true);
+
+  /* folha grande de colar link (reserva, sem caixa espremida) */
+  var sheet = document.createElement("div");
+  sheet.id = "mxW2gSheet";
+  sheet.innerHTML = '<div class="sheet"><h3>Assistir junto</h3>' +
+    '<p>Cola o link do YouTube ou de um vídeo .mp4. Ou manda o link direto na conversa que abre sozinho.</p>' +
+    '<textarea id="mxW2gText" placeholder="Cole o link aqui..." autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>' +
+    '<div class="row"><button type="button" id="mxW2gPaste">Colar</button>' +
+    '<button type="button" id="mxW2gGo">Assistir ▶</button></div>' +
+    '<button type="button" id="mxW2gCancel">Cancelar</button></div>';
+  document.body.appendChild(sheet);
+  function closeSheet() { sheet.classList.remove("open"); }
+  function openSheet() {
+    sheet.classList.add("open");
+    var ta = document.getElementById("mxW2gText");
+    ta.value = "";
+    setTimeout(function () { try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); } }, 60);
+  }
+  window.__mxOpenW2gSheet = openSheet;
+  sheet.addEventListener("click", function (e) { if (e.target === sheet) closeSheet(); });
+  document.getElementById("mxW2gCancel").onclick = closeSheet;
+  document.getElementById("mxW2gPaste").onclick = function () {
+    var ta = document.getElementById("mxW2gText");
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      navigator.clipboard.readText().then(function (t) {
+        if (t) { ta.value = t.trim(); ta.focus(); }
+        else if (typeof toast === "function") toast("Área de transferência vazia.");
+      }).catch(function () {
+        ta.focus();
+        if (typeof toast === "function") toast("Segura o campo e toca em Colar.");
+      });
+    } else { ta.focus(); if (typeof toast === "function") toast("Segura o campo e toca em Colar."); }
+  };
+  document.getElementById("mxW2gGo").onclick = function () {
+    var ta = document.getElementById("mxW2gText");
+    var raw = ta.value.trim();
+    var v = videoFromText(raw);
+    if (!v && /^https?:\/\/\S+$/.test(raw)) v = { kind: "web", url: raw };
+    if (!v) { if (typeof toast === "function") toast("Cole um link válido de vídeo."); return; }
+    closeSheet();
+    openVideo(v);
+  };
+  /* menu + > W2G abre a folha grande (não a barra com caixa inline) */
+  var plus = document.getElementById("plusW2g");
+  if (plus) plus.addEventListener("click", function (e) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (typeof closeLayer === "function") closeLayer("plus");
+    openSheet();
+  }, true);
+  /* botão de trocar vídeo na barra (controles apenas, sem caixa) */
+  var bar = document.querySelector(".w2gBar");
+  if (bar && !document.getElementById("mxW2gSwap")) {
+    var swap = document.createElement("button");
+    swap.type = "button"; swap.id = "mxW2gSwap"; swap.textContent = "Trocar vídeo";
+    swap.style.cssText = "min-height:40px;padding:6px 14px;border-radius:999px;border:0;background:rgba(255,255,255,.14);color:#fff;font-weight:700;cursor:pointer";
+    swap.onclick = openSheet;
+    bar.appendChild(swap);
+  }
+})();
+</script>
 </body>
 </html>
