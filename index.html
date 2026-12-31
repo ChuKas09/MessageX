@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="8">
+<meta name="mx-version" content="9">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1387,6 +1387,7 @@ try {
       <label class="camCircle" id="camOrSearch"><svg class="camIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M8.5 6l1.5-2.5h4L15.5 6"/></svg><svg class="searchIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="file" id="imgInput" accept="image/*" multiple></label>
       <input id="msgInput" placeholder="Mensagem..." autocomplete="off">
       <button class="ib" type="button" id="recBtn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <label class="ib" id="galleryBtn" for="imgInput" title="Galeria" aria-label="Galeria"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="M3 17l5-4 4 3 3-2 6 4"/></svg></label>
       <button class="ib" type="button" id="stickerBtn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13v3a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4h9l4 4z"/><path d="M15 21v-3a2 2 0 0 1 2-2h3"/><circle cx="9" cy="10" r="0.8" fill="#fff"/><circle cx="14" cy="10" r="0.8" fill="#fff"/></svg></button>
       <button class="ib" type="button" id="plusBtn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></button>
       <button class="ib spoilerBtn" type="button" id="spoilerToggle" title="Modo fofoca (spoiler)">🙈</button>
@@ -1516,11 +1517,10 @@ try {
 if (!("IntersectionObserver" in window)) {
   window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
 }
+/* Erro de JS vai pro console, nunca pra tela: faixa vermelha no topo da
+   conversa assusta quem usa e não ajuda em nada (bug da 1.8v). */
 window.addEventListener("error", e => {
-  const d = document.createElement("div");
-  d.style.cssText = "position:fixed;top:0;left:0;right:0;background:#b91c1c;color:#fff;padding:8px;z-index:99;font-size:13px;word-break:break-word";
-  d.textContent = "Erro na página: " + e.message + " (linha " + e.lineno + ")";
-  document.body.appendChild(d);
+  try { console.error("[MessageX]", e.message, "(linha " + e.lineno + ")"); } catch (err) {}
 });
 const DUMMY_EL = document.createElement("div"); /* reserva: evita erro quando um elemento não existe */
 document.addEventListener("contextmenu", e => {
@@ -5866,6 +5866,27 @@ async function aiAttachments(targetId) {
     document.body.classList.toggle("stream", on);
     parts.forEach((el, i) => on ? box.appendChild(el) : marks[i].after(el));
     $("streamBtn").textContent = on ? "Sair da Stream" : "Modo Stream";
+    /* Stream é pra deitar: tenta tela cheia + trava em paisagem ao entrar
+       e destrava ao sair. Se o navegador não deixar, segue sem travar —
+       o layout deitado funciona do mesmo jeito girando na mão. */
+    try {
+      if (on) {
+        const p = document.documentElement.requestFullscreen &&
+          document.documentElement.requestFullscreen();
+        const lock = () => { try {
+          const q = screen.orientation && screen.orientation.lock &&
+            screen.orientation.lock("landscape");
+          if (q && q.catch) q.catch(() => {});
+        } catch (e) {} };
+        if (p && p.then) p.then(lock).catch(lock); else lock();
+      } else {
+        try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
+        if (document.fullscreenElement && document.exitFullscreen) {
+          const q = document.exitFullscreen();
+          if (q && q.catch) q.catch(() => {});
+        }
+      }
+    } catch (e) {}
     fit();
     scrollToEnd();
   }
@@ -12146,6 +12167,7 @@ if (typeof module !== "undefined" && module.exports) {
     /* compensa o deslocamento da área visível: quando o navegador rola
        a página atrás do teclado (Opera), o app acompanha em vez de subir
        depois e deixar o pretão onde o teclado estava */
+    var vv = window.visualViewport;
     var top = vv ? vv.offsetTop : 0;
     document.documentElement.style.setProperty("--mx-top", top + "px");
     var kbd = (fullH > 0 && h < fullH * 0.82) || !!focusedInput;
@@ -12265,6 +12287,35 @@ if (typeof module !== "undefined" && module.exports) {
   .pill #spoilerToggle { display: none; } /* modo fofoca segue no menu + */
   .pill .sendBtn { width: 36px; height: 36px; flex-shrink: 0; }
   .w2gBar input { font-size: 16px; }
+  .pill #galleryBtn { cursor: pointer; }
+
+  /* ===== PAISAGEM (1.9v): deitar o celular funciona de verdade =====
+     Sem trava no manifest; aqui o layout deitado é enxuto: cabeçalho e
+     composer baixos, palco grande, conversa sempre acessível. Stream
+     deitado: vídeo grande à esquerda, conversa à direita, presos à área
+     visível (--mx-vh/--mx-top) pra teclado não deixar pretão. */
+  body.stream #w2gPane, body.stream #streamChat {
+    top: var(--mx-top, 0px); height: var(--mx-vh, 100dvh);
+  }
+  body.stream .footerRow #galleryBtn { display: none; }
+  @media (orientation: landscape) and (max-height: 560px) {
+    header.dm { min-height: 0; padding: calc(4px + env(safe-area-inset-top, 0px)) 10px 4px; }
+    header.dm .peerAv { width: 32px; height: 32px; }
+    header.dm .back, header.dm .icon { width: 34px; height: 34px; }
+    #messages { padding: 8px 14px 10px; }
+    .footerRow { padding: 4px 10px calc(6px + env(safe-area-inset-bottom, 0px)); }
+    body.w2g-open:not(.stream) .w2gStage {
+      width: min(76%, calc(var(--mx-vh, 100dvh) * 0.60 * 16 / 9));
+    }
+    body.mx-kbd.w2g-open:not(.stream) .w2gStage {
+      height: clamp(56px, calc(var(--mx-vh, 100dvh) * 0.32), 104px);
+      width: min(100%, calc(clamp(56px, calc(var(--mx-vh, 100dvh) * 0.32), 104px) * 16 / 9));
+    }
+    body.stream #streamChat { width: clamp(240px, 32vw, 320px); }
+    body.stream #w2gPane { right: clamp(240px, 32vw, 320px); }
+    body.stream #streamChat .footerRow { padding: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
+    #mxVersionBadge { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+  }
 </style>
 <!-- ===== Selo de versão no cantinho (mx-version N -> 1.Nv) ===== -->
 <style>
