@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="6">
+<meta name="mx-version" content="7">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1382,16 +1382,16 @@ try {
   <button type="button" id="replyCancel" title="Cancelar resposta">✖</button>
 </div>
 <div class="footerRow">
-  <label class="camCircle" id="camOrSearch"><svg class="camIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M8.5 6l1.5-2.5h4L15.5 6"/></svg><svg class="searchIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="file" id="imgInput" accept="image/*" multiple></label>
   <form id="form" style="display:contents">
     <div class="pill">
+      <label class="camCircle" id="camOrSearch"><svg class="camIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M8.5 6l1.5-2.5h4L15.5 6"/></svg><svg class="searchIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="file" id="imgInput" accept="image/*" multiple></label>
+      <input id="msgInput" placeholder="Mensagem..." autocomplete="off">
       <button class="ib" type="button" id="recBtn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button class="ib" type="button" id="stickerBtn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13v3a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4h9l4 4z"/><path d="M15 21v-3a2 2 0 0 1 2-2h3"/><circle cx="9" cy="10" r="0.8" fill="#fff"/><circle cx="14" cy="10" r="0.8" fill="#fff"/></svg></button>
       <button class="ib" type="button" id="plusBtn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></button>
       <button class="ib spoilerBtn" type="button" id="spoilerToggle" title="Modo fofoca (spoiler)">🙈</button>
-      <input id="msgInput" placeholder="Mensagem..." autocomplete="off">
+      <button class="sendBtn" type="submit" aria-label="Enviar">➤</button>
     </div>
-    <button class="sendBtn" type="submit">➤</button>
   </form>
 </div>
 <div id="plusMenu">
@@ -2618,53 +2618,71 @@ function syncSliders() {
   $("fz").value = bgFrame.z; $("fx").value = bgFrame.x; $("fy").value = bgFrame.y;
 }
 
-function saveBgLocal() {
-  try {
-    if (bgIsImage) {
-      var img = $("bgImg").style.backgroundImage || "";
-      var m = img.match(/^url\("?(data:[^")]+)"?\)$/);
-      if (m) localStorage.setItem("mx-bg", JSON.stringify({ img: m[1], frame: bgFrame }));
-    }
-  } catch (e) { /* imagem grande demais pro armazenamento local: o correio guarda */ }
+/* FUNDO: UMA fonte da verdade. bgState é o estado único (local e correio
+   são só cópias dele), com carimbo de quando foi escolhido. Só muda quando
+   alguém troca o fundo de verdade; estado mais velho que o atual é
+   ignorado, e o replay do histórico aplica só o último (ver camada de
+   conta) — nada de fundo "sorteado" piscando em refresh/resize/teclado. */
+let bgState = { ts: 0 };
+function applyBgState(state) {
+  if (!state || (!state.img && !state.css)) return bgState.ts;
+  var ts = state.ts || 0;
+  if (ts && ts < bgState.ts) return bgState.ts; /* velho não sobrescreve */
+  if (ts === bgState.ts && state.img === bgState.img && state.css === bgState.css &&
+      JSON.stringify(state.frame || null) === JSON.stringify(bgState.frame || null))
+    return bgState.ts; /* mesmo fundo: não reaplica, não pisca */
+  bgState = { ts: ts, img: state.img || null, css: state.css || null,
+              frame: state.frame || null };
+  if (bgState.img) {
+    bgIsImage = true;
+    bgFrame = bgState.frame && typeof bgState.frame.x === "number"
+      ? bgState.frame : { x: 50, y: 50, z: 100 };
+    bgState.frame = bgFrame;
+    syncSliders();
+    $("bgLayer").style.background = "#0b0b0f";
+    $("bgImg").style.backgroundImage = "url(" + bgState.img + ")";
+    $("frameBox").classList.add("on");
+    applyFrame();
+  } else {
+    bgIsImage = false;
+    $("bgImg").style.backgroundImage = "none";
+    $("bgImg").style.transform = "none";
+    $("frameBox").classList.remove("on");
+    $("bgLayer").style.background = bgState.css;
+  }
+  try { localStorage.setItem("mx-bg", JSON.stringify(bgState)); }
+  catch (e) { /* imagem grande demais pro local: o correio guarda */ }
+  return bgState.ts;
 }
-function setBgCss(css) {
-  bgIsImage = false;
-  $("bgImg").style.backgroundImage = "none";
-  $("frameBox").classList.remove("on");
-  $("bgLayer").style.background = css;
-  try { localStorage.setItem("mx-bg", JSON.stringify({ css: css })); } catch (e) {}
+function setBgCss(css, ts) { return applyBgState({ css: css, ts: ts || Date.now() }); }
+function setBgImage(dataUrl, frame, ts) {
+  return applyBgState({ img: dataUrl, frame: frame || null, ts: ts || Date.now() });
 }
-
-function setBgImage(dataUrl, frame) {
-  bgIsImage = true;
-  bgFrame = frame && typeof frame.x === "number" ? frame : { x: 50, y: 50, z: 100 };
-  syncSliders();
-  $("bgLayer").style.background = "#0b0b0f";
-  $("bgImg").style.backgroundImage = `url(${dataUrl})`;
-  $("frameBox").classList.add("on");
-  applyFrame();
-  saveBgLocal();
-}
-/* boot: fundo salvo volta com enquadramento, sem esperar o correio */
+/* boot: fundo salvo volta com enquadramento, sem esperar o correio.
+   Sem carimbo (formato antigo) entra como ts=1: o correio pode corrigir
+   uma vez, com o fundo mais novo, sem desfilar os antigos. */
 (function restoreBg() {
   try {
     var saved = JSON.parse(localStorage.getItem("mx-bg") || "null");
-    if (saved && saved.img) setBgImage(saved.img, saved.frame);
-    else if (saved && saved.css) setBgCss(saved.css);
+    if (saved && (saved.img || saved.css))
+      applyBgState({ img: saved.img, css: saved.css, frame: saved.frame,
+                     ts: saved.ts || 1 });
   } catch (e) {}
 })();
 
 function onFrameInput() {
   bgFrame = { x: +$("fx").value, y: +$("fy").value, z: +$("fz").value };
   applyFrame();
-  saveBgLocal();
-  send({ type: "bgframe", ...bgFrame });
+  bgState.frame = bgFrame;
+  bgState.ts = Date.now();
+  try { localStorage.setItem("mx-bg", JSON.stringify(bgState)); } catch (e) {}
+  send({ type: "bgframe", ...bgFrame, bgTs: bgState.ts });
 }
 ["fz","fx","fy"].forEach(id => $(id).addEventListener("input", onFrameInput));
 
 $("bgBtn").onclick = () => $("panel").classList.toggle("open");
 document.querySelectorAll("#panel .swatch").forEach(s => {
-  s.onclick = () => { setBgCss(s.dataset.css); send({ type: "bg", css: s.dataset.css }); };
+  s.onclick = () => { var ts = setBgCss(s.dataset.css); send({ type: "bg", css: s.dataset.css, bgTs: ts }); };
 });
 
 /* ===== ENVIO DE MÍDIA ===== */
@@ -2684,7 +2702,13 @@ async function sendMedia(kind, dataUrl, mime) {
   seenIds.add(id);
   const rep = (kind !== "bgimg" && replyingTo) ? { ...replyingTo } : null;
   const sp = (kind !== "bgimg") ? spoilerMode : false;
-  if (kind === "bgimg") { setBgImage(dataUrl); send({ type: "bg", img: dataUrl }); }
+  if (kind === "bgimg") {
+    /* fundo vai SÓ como estado (bg), sem duplicar em mídia em pedaços:
+       duplicar fazia o fundo ser reaplicado fora de ordem */
+    var ts = setBgImage(dataUrl);
+    send({ type: "bg", img: dataUrl, frame: bgFrame, bgTs: ts });
+    return;
+  }
   else {
     addMedia(id, myName, myColor, kind, dataUrl, true, rep, sp);
     if (rep) clearReply();
@@ -3831,9 +3855,7 @@ function updateMentionMenu() {
 
 /* teclado: ajusta a altura à área visível e mantém a última mensagem colada na barra */
 function fitToVisibleArea() {
-  const vv = window.visualViewport;
-  const h = vv ? vv.height : window.innerHeight;
-  document.body.style.height = h + "px";
+  /* altura é do CSS (uma variável só, --mx-vh); aqui só cola no fim */
   window.scrollTo(0, 0);
   /* só cola no fim se já estava no fim (ou envio por Enter forçando):
      quem rolou pra cima pra ler não é puxado pra baixo pelo teclado/resize */
@@ -4885,12 +4907,18 @@ function handleData(msg) {
   if (msg.type === "fx") runFx(msg.name);
   if (msg.type === "move") playMove(msg.i, false);
   if (msg.type === "reset") resetBoard();
-  if (msg.type === "bg") { if (msg.img) setBgImage(msg.img); else if (msg.css) setBgCss(msg.css); }
+  if (msg.type === "bg") {
+    if (msg.img) setBgImage(msg.img, msg.frame, msg.bgTs);
+    else if (msg.css) setBgCss(msg.css, msg.bgTs);
+  }
   if (msg.type === "bgframe") {
+    if (msg.bgTs && msg.bgTs < bgState.ts) return;
     bgFrame = { x: msg.x, y: msg.y, z: msg.z };
+    bgState.frame = bgFrame;
+    if (msg.bgTs) bgState.ts = msg.bgTs;
     syncSliders();
     applyFrame();
-    saveBgLocal();
+    try { localStorage.setItem("mx-bg", JSON.stringify(bgState)); } catch (e) {}
   }
   if (msg.type === "media-start") {
     incoming[msg.id] = { ...msg, parts: new Array(msg.total) };
@@ -4906,7 +4934,7 @@ function handleData(msg) {
     if (seenIds.has(msg.id)) return;
     seenIds.add(msg.id);
     const data = m.parts.join("");
-    if (m.kind === "bgimg") setBgImage(data);
+    if (m.kind === "bgimg") setBgImage(data, null, bgState.ts || 1);
     else addMedia(msg.id, m.name, m.color, m.kind, data, false, m.reply || null, !!m.spoiler);
   }
 }
@@ -5107,8 +5135,7 @@ function ensureW2gPlayer() {
         w2gApplyPending();
       },
       onStateChange: e => {
-        if (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.PAUSED ||
-            e.data === YT.PlayerState.CUED) w2gThumbHide();
+        if (e.data === YT.PlayerState.PLAYING) w2gThumbHide();
         if (w2gRemote || !conn || !conn.open) return;
         const t = w2gPlayer ? (w2gPlayer.getCurrentTime() || 0) : 0;
         if (e.data === YT.PlayerState.PLAYING) {
@@ -7065,6 +7092,7 @@ function nyxFillInput(text) {
   inp.focus();
 }
 function nyxInitComposer() {
+  return; /* botão roxo da Nyx removido a pedido do usuário (1.7v) */
   const form = document.getElementById("form");
   const inp = document.getElementById("msgInput");
   if (!form || !inp || document.getElementById("nyxBtn")) return;
@@ -7331,17 +7359,12 @@ if (typeof module !== "undefined" && module.exports) {
 
   var timers = [];
   function refresh() {
-    var vv = window.visualViewport;
-    var h = vv ? vv.height : window.innerHeight;
-    document.documentElement.style.setProperty("--svh", h + "px");
-    document.body.style.height = h + "px";
+    /* só a altura do painel pra Stream; altura da tela e fundo são do CSS,
+       sem redesenho forçado (era parte do fundo piscando) */
     if (document.body.classList.contains("w2g-open")) {
       var ph = pane.getBoundingClientRect().height;
       if (ph > 0) document.documentElement.style.setProperty("--w2g-pane-h", ph + "px");
     }
-    /* força o navegador a redesenhar a camada do fundo (some/ofusca ao girar e ao tocar áudio) */
-    var bg = document.getElementById("bgLayer");
-    if (bg) { bg.style.transform = "translateZ(0)"; void bg.offsetHeight; }
   }
   function schedule() {
     timers.forEach(clearTimeout); timers = [];
@@ -10483,7 +10506,7 @@ if (typeof module !== "undefined" && module.exports) {
   var partsBuffer = new Map();      /* id da fatia -> {total, parts[], fromMe, ts} */
   var blockedMedia = new Set();
   var stackBytes = new Map();
-  var replaying = false, replayReceiptIds = [];
+  var replaying = false, replayReceiptIds = [], replayBg = null;
   var receiptBuf = { read: [], unread: [], timer: null };
   var bgFrameBuf = { value: null, timer: null, lastSent: 0 };
   var profileSyncTimer = null;
@@ -10860,6 +10883,12 @@ if (typeof module !== "undefined" && module.exports) {
   var mediaStarted = new Map(), mediaHeld = new Map();
   function receivePayload(payload, fromMe) {
     if (!payload || !payload.type) return;
+    /* fundo no replay: guarda só o último e aplica uma vez no fim.
+       Reaplicar cada fundo antigo em sequência era o fundo "sorteado". */
+    if (replaying && (payload.type === "bg" || payload.type === "bgframe")) {
+      replayBg = payload;
+      return;
+    }
     if (payload.type === "mx-part") return receivePart(payload, fromMe);
     /* pedaço de mídia que chegou antes do start (fila fora de ordem):
        segura e entrega pro app quando o start aparecer */
@@ -11001,6 +11030,7 @@ if (typeof module !== "undefined" && module.exports) {
         patchTs(env.payload, env.createdAt);
       });
       replaying = false;
+      if (replayBg) { var rb = replayBg; replayBg = null; try { handleData(rb); } catch (e) {} }
       if (toastEl) toastEl.className = toastWas; /* toast de replay não aparece */
       var ids = Array.from(new Set(replayReceiptIds));
       replayReceiptIds = [];
@@ -12112,14 +12142,10 @@ if (typeof module !== "undefined" && module.exports) {
     if (h > fullH) fullH = h;
     /* giro de tela: altura cheia muda de verdade */
     if (Math.abs(window.innerWidth - (apply._w || 0)) > 120) { fullH = h; apply._w = window.innerWidth; }
-    document.documentElement.style.setProperty("--mx-full-h", fullH + "px");
-    document.documentElement.style.setProperty("--svh", h + "px");
+    document.documentElement.style.setProperty("--mx-vh", h + "px");
     var kbd = (fullH > 0 && h < fullH * 0.82) || !!focusedInput;
     document.body.classList.toggle("mx-kbd", kbd);
-    if (kbd) {
-      document.body.style.height = h + "px";
-      if (window.scrollY) window.scrollTo(0, 0);
-    }
+    if (kbd && window.scrollY) window.scrollTo(0, 0);
   }
   function isTextField(el) {
     return el && (el.id === "msgInput" || el.id === "w2gInput" ||
@@ -12178,6 +12204,47 @@ if (typeof module !== "undefined" && module.exports) {
 })();
 </script>
 
+
+<!-- ===== LAYOUT FINAL (v7): uma regra por estado, sem camadas brigando =====
+     Altura: uma variável só (--mx-vh = área visível, posta pelo JS).
+     Palco: 16:9 de verdade, largura manda, teto de 42% da tela.
+     Teclado: palco vira faixa de até 140px. Fundo: camada fixa imóvel. -->
+<style>
+  html, body { height: var(--mx-vh, 100dvh); }
+  body { overflow: hidden; }
+  #bgLayer {
+    position: fixed; inset: 0; width: auto; height: auto;
+    transform: none; transition: none; z-index: -1;
+  }
+  #bgImg { position: absolute; inset: 0; width: auto; height: auto; }
+  header.dm, .footerRow { flex-shrink: 0; }
+  #messages { flex: 1 1 auto; min-height: 0; }
+  body.w2g-open:not(.stream) #w2gPane { flex: 0 0 auto; }
+  body.w2g-open:not(.stream) .w2gStage {
+    width: min(100%, calc(var(--mx-vh, 100dvh) * 0.42 * 16 / 9));
+    height: auto; aspect-ratio: 16 / 9; max-height: none;
+    margin: 0 auto; background: #000; position: relative;
+  }
+  body.w2g-open:not(.stream) .w2gStage #w2gPlayer,
+  body.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
+  body.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    min-height: 0; transform: none; border: 0; background: #000;
+  }
+  body.mx-kbd.w2g-open:not(.stream) .w2gBar { display: none; }
+  body.mx-kbd.w2g-open:not(.stream) .w2gStage {
+    height: clamp(84px, calc(var(--mx-vh, 100dvh) * 0.26), 140px);
+    width: auto; aspect-ratio: 16 / 9; max-width: 100%;
+  }
+  .footerRow { z-index: 7; padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .pill { flex: 1 1 auto; width: 100%; min-width: 0; display: flex; align-items: center; gap: 2px; background: rgba(42,55,66,.94); border-radius: 999px; padding: 4px 6px 4px 4px; }
+  .pill .camCircle { width: 36px; height: 36px; flex-shrink: 0; background: #0095f6; box-shadow: none; }
+  .pill input { flex: 1 1 auto; min-width: 60px; font-size: 16px; }
+  .pill .ib { flex-shrink: 0; }
+  .pill #spoilerToggle { display: none; } /* modo fofoca segue no menu + */
+  .pill .sendBtn { width: 36px; height: 36px; flex-shrink: 0; }
+  .w2gBar input { font-size: 16px; }
+</style>
 <!-- ===== Selo de versão no cantinho (mx-version N -> 1.Nv) ===== -->
 <style>
   #mxVersionBadge {
