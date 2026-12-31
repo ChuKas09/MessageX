@@ -3,7 +3,7 @@
    index/sw/manifest: rede sempre, sem cache HTTP (no-store) — versão nova
    aparece na hora e ninguém fica preso na velha. Ícones: cache-first.
    Ao mudar o app, suba o número do CACHE e o marcador mx-version do index. */
-const CACHE = "messagex-shell-v20";
+const CACHE = "messagex-shell-v21";
 const ICONS = "https://messagex-contas.rukasuu.workers.dev/icons/";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest",
   ICONS + "icon-192.png", ICONS + "icon-512.png",

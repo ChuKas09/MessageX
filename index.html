@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="21">
+<meta name="mx-version" content="22">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12672,7 +12672,7 @@ if (typeof module !== "undefined" && module.exports) {
   var b = document.createElement("div");
   b.id = "mxVersionBadge";
   var num = parseInt(n, 10);
-  b.textContent = (num >= 10 ? "2." + (num - 10) : "1." + n) + "v";
+  b.textContent = (num >= 20 ? "3." + (num - 20) : num >= 10 ? "2." + (num - 10) : "1." + n) + "v";
   document.body.appendChild(b);
 })();
 </script>
@@ -12878,7 +12878,7 @@ window.__mxBack = function () {
 <style>
   /* valores padrao = visual atual (2.6v); o editor so sobrescreve a var */
   :root {
-    --mx-ed-player-scale: 100%; --mx-ed-zoomf: 1; --mx-ed-player-x: 50;
+    --mx-ed-player-w: 100%; --mx-ed-stretchf: 1; --mx-ed-player-x: 50;
     --mx-ed-stream-chat: 300px;
     --mx-ed-head-x: 0px; --mx-ed-head-h: 0px; --mx-ed-head-icon: 40px;
     --mx-ed-composer-icon: 40px;
@@ -12888,40 +12888,63 @@ window.__mxBack = function () {
      em modo cover (corta as laterais do video, sem achatar e sem faixa
      preta). Antes largura ja nascia em 100% e o teto de altura nunca
      entrava em retrato: os sliders nao mudavam nada. */
+  /* CONSENSO (3.2v): esticar pra baixo sacrificando largura. Acima de
+     100% o palco fica mais ALTO e mais ESTREITO (largura 100/raiz(s),
+     altura base*raiz(s)); o iframe continua caixa 16:9 e e espremido
+     na horizontal (scaleX 1/s) pra caber INTEIRO no palco: nada sai
+     da tela, nada corta lateral, sem faixa preta. A imagem deforma
+     (esticada na vertical) — e o preco dito no painel. */
   body.w2g-open:not(.stream) .w2gStage {
-    width: min(100%, var(--mx-ed-player-scale));
-    aspect-ratio: 16 / calc(9 * var(--mx-ed-zoomf));
-    margin-left: calc((100% - min(100%, var(--mx-ed-player-scale))) * var(--mx-ed-player-x) / 100);
+    --pw: var(--mx-ed-player-w);
+    width: var(--pw);
+    aspect-ratio: 16 / calc(9 * var(--mx-ed-stretchf));
+    margin-left: calc((100% - var(--pw)) * var(--mx-ed-player-x) / 100);
     margin-right: 0; margin-top: 0;
   }
   body.w2g-open:not(.stream) .w2gStage #w2gPlayer,
   body.w2g-open:not(.stream) .w2gStage #w2gWebFrame,
   body.w2g-open:not(.stream) .w2gStage #w2gWebVideo {
-    width: calc(100% * var(--mx-ed-zoomf)); height: 100%;
-    left: 50%; right: auto; transform: translateX(-50%);
+    width: calc(100% * var(--mx-ed-stretchf)); height: 100%;
+    left: 50%; right: auto; top: 0;
+    transform: translateX(-50%) scaleX(calc(1 / var(--mx-ed-stretchf)));
   }
-  body.w2g-open:not(.stream) .w2gStage #w2gWebVideo { object-fit: cover; }
+  body.w2g-open:not(.stream) .w2gStage #w2gWebVideo { object-fit: fill; }
+  body.w2g-open:not(.stream) .w2gStage #w2gThumb {
+    width: calc(100% * var(--mx-ed-stretchf)); left: 50%; right: auto;
+    transform: translateX(-50%) scaleX(calc(1 / var(--mx-ed-stretchf)));
+  }
   /* teclado aberto NAO encolhe o player (pedido dele): o video mantem o
      tamanho ajustado e quem cede espaco e a conversa, que rola/encolhe.
      Sem faixa menor automatica, nem no foco do link. */
+  /* Teclado aberto: player ACOMPANHA a visao — ele vive no topo do
+     fluxo flex de altura 100dvh (area visivel), a conversa cede ate
+     zero e o composer fica acima do teclado. Teto so fisico, aplicado
+     na LARGURA pra nunca achatar nem truncar: se palco+cabecalho+
+     composer nao cabem na area visivel, o palco estreita mantendo a
+     proporcao escolhida, inteiro na tela. */
   body.mx-kbd.w2g-open:not(.stream) .w2gStage,
   body.mx-link-focus.w2g-open:not(.stream) .w2gStage {
-    width: min(100%, var(--mx-ed-player-scale));
-    aspect-ratio: 16 / calc(9 * var(--mx-ed-zoomf));
-    /* prioridade e o player: a conversa pode sumir atras do teclado.
-       Teto fisico so pra cabecalho+composer continuarem na tela quando
-       palco+teclado nao cabem juntos (paisagem); o video segue em cover,
-       sem faixa preta e sem encolher a largura. */
-    max-height: calc(100dvh - 112px);
-    margin-left: calc((100% - min(100%, var(--mx-ed-player-scale))) * var(--mx-ed-player-x) / 100);
+    --mx-kbd-reserve: 112px;
+    --pw: min(var(--mx-ed-player-w),
+      calc((100dvh - var(--mx-kbd-reserve)) * 16 / (9 * var(--mx-ed-stretchf))));
+    width: var(--pw);
+    aspect-ratio: 16 / calc(9 * var(--mx-ed-stretchf));
+    max-height: none;
+    margin-left: calc((100% - var(--pw)) * var(--mx-ed-player-x) / 100);
   }
+  body.mx-kbd.w2g-open:not(.stream):has(#replyBar.open) .w2gStage { --mx-kbd-reserve: 148px; }
+  body.mx-link-focus.w2g-open:not(.stream) .w2gStage { --mx-kbd-reserve: 160px; }
   @media (orientation: landscape) and (max-height: 560px) {
     body.w2g-open:not(.stream) .w2gStage {
-      width: min(100%, var(--mx-ed-player-scale), calc(100lvh * 0.68 * 16 / (9 * var(--mx-ed-zoomf))));
-      margin-left: calc((100% - min(100%, var(--mx-ed-player-scale), calc(100lvh * 0.68 * 16 / (9 * var(--mx-ed-zoomf))))) * var(--mx-ed-player-x) / 100);
+      --pw: min(var(--mx-ed-player-w), calc(100dvh * 0.68 * 16 / (9 * var(--mx-ed-stretchf))));
+      width: var(--pw);
+      margin-left: calc((100% - var(--pw)) * var(--mx-ed-player-x) / 100);
     }
     body.mx-kbd.w2g-open:not(.stream) .w2gStage {
-      width: min(100%, var(--mx-ed-player-scale), calc(100lvh * 0.68 * 16 / (9 * var(--mx-ed-zoomf))));
+      --pw: min(var(--mx-ed-player-w),
+        calc((100dvh - var(--mx-kbd-reserve, 112px)) * 16 / (9 * var(--mx-ed-stretchf))));
+      width: var(--pw);
+      margin-left: calc((100% - var(--pw)) * var(--mx-ed-player-x) / 100);
     }
     body.stream #streamChat { width: clamp(200px, var(--mx-ed-stream-chat), 42vw); }
     body.stream #w2gPane { right: clamp(200px, var(--mx-ed-stream-chat), 42vw); }
@@ -13007,8 +13030,8 @@ window.__mxBack = function () {
   var KEY = "mx-layout-live-v1";
   /* limites seguros: nenhum valor esconde composer/cabecalho nem trava a tela */
   var SPEC = {
-    playerScale:  { min: 60,  max: 190, def: 100, unit: "%",  label: "Tamanho do player", sec: "Player (YouTube / W2G)" },
-    playerX:      { min: 0,   max: 100, def: 50,  unit: "%",  label: "Posição horizontal (player menor)" },
+    playerStretch:{ min: 60,  max: 160, def: 100, unit: "%",  label: "Esticar player pra baixo", sec: "Player (YouTube / W2G)" },
+    playerX:      { min: 0,   max: 100, def: 50,  unit: "%",  label: "Posição horizontal do player" },
     streamChat:   { min: 200, max: 360, def: 300, unit: "px", label: "Conversa no Stream (deitado)" },
     headX:        { min: -60, max: 60,  def: 0,   unit: "px", label: "Centro do nome no topo", sec: "Layout" },
     headH:        { min: -8,  max: 24,  def: 0,   unit: "px", label: "Altura do cabeçalho" },
@@ -13033,9 +13056,12 @@ window.__mxBack = function () {
   function sanitize(raw) {
     var o = defaults(); if (!raw || typeof raw !== "object") return o;
     for (var k in SPEC) if (raw[k] !== undefined) o[k] = clampVal(k, raw[k]);
-    /* migracao 2.9v: largura antiga menor que 100% vira o tamanho novo */
-    if (raw.playerScale === undefined && raw.playerW !== undefined && Number(raw.playerW) < 100)
-      o.playerScale = clampVal("playerScale", raw.playerW);
+    /* migracao 3.2v: o numero antigo (corte lateral) vira esticamento;
+       <=100 nao muda nada, >100 mantem a intencao sem sair da tela */
+    if (raw.playerStretch === undefined && raw.playerScale !== undefined)
+      o.playerStretch = clampVal("playerStretch", raw.playerScale);
+    else if (raw.playerStretch === undefined && raw.playerW !== undefined && Number(raw.playerW) < 100)
+      o.playerStretch = clampVal("playerStretch", raw.playerW);
     return o;
   }
   function load() {
@@ -13060,8 +13086,10 @@ window.__mxBack = function () {
   var chatRaf = 0;
   function apply() {
     var r = document.documentElement.style;
-    r.setProperty("--mx-ed-player-scale", state.playerScale + "%");
-    r.setProperty("--mx-ed-zoomf", String(Math.max(1, state.playerScale / 100)));
+    var sf = state.playerStretch / 100;
+    r.setProperty("--mx-ed-player-w",
+      (sf <= 1 ? sf * 100 : 100 / Math.sqrt(sf)).toFixed(3) + "%");
+    r.setProperty("--mx-ed-stretchf", String(Math.max(1, sf)));
     r.setProperty("--mx-ed-player-x", String(state.playerX));
     r.setProperty("--mx-ed-stream-chat", state.streamChat + "px");
     r.setProperty("--mx-ed-head-x", state.headX + "px");
@@ -13106,7 +13134,7 @@ window.__mxBack = function () {
     }
     html += '<p class="mxEdHint">Mexeu, mudou na hora — com a conversa e o vídeo visíveis atrás. ' +
       'Pra descer a lista, arrasta na vertical em qualquer lugar — o controle só muda arrastando pro lado. ' +
-      '<b>Tamanho do player</b> acima de 100% faz o vídeo crescer pra baixo cortando as laterais, sem faixa preta. ' +
+      '<b>Esticar player pra baixo</b>: 100% é o normal; abaixo encolhe inteiro; acima o player estica pra baixo e estreita — vídeo inteiro na tela, sem faixa preta, mas a imagem deforma um pouco. ' +
       'Com o painel aberto dá pra <b>arrastar o canto azul do player</b> pra redimensionar e ' +
       '<b>arrastar o nome no topo</b> pros lados. Fica salvo só neste aparelho; o padrão da outra pessoa não muda.</p>' +
       '<textarea id="mxEdIo" placeholder="Cole aqui os ajustes copiados de outro aparelho"></textarea></div>' +
@@ -13213,18 +13241,18 @@ window.__mxBack = function () {
     if (!stage || document.getElementById("mxEdStageHandle")) return;
     var h = document.createElement("div");
     h.id = "mxEdStageHandle";
-    h.title = "Arrastar pra redimensionar o player";
+    h.title = "Arrastar pra baixo estica o player";
     stage.appendChild(h);
     var drag = null;
     h.addEventListener("pointerdown", function (e) {
       e.preventDefault(); e.stopPropagation();
-      drag = { x: e.clientX, y: e.clientY, scale: state.playerScale, before: JSON.stringify(state) };
+      drag = { x: e.clientX, y: e.clientY, scale: state.playerStretch, before: JSON.stringify(state) };
       h.setPointerCapture(e.pointerId);
     });
     h.addEventListener("pointermove", function (e) {
       if (!drag) return;
-      state.playerScale = clampVal("playerScale",
-        drag.scale + (e.clientY - drag.y) * 0.35 + (e.clientX - drag.x) * 0.15);
+      state.playerStretch = clampVal("playerStretch",
+        drag.scale + (e.clientY - drag.y) * 0.35);
       apply(); refreshPanel();
     });
     function end() {
