@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="20">
+<meta name="mx-version" content="21">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12908,6 +12908,11 @@ window.__mxBack = function () {
   body.mx-link-focus.w2g-open:not(.stream) .w2gStage {
     width: min(100%, var(--mx-ed-player-scale));
     aspect-ratio: 16 / calc(9 * var(--mx-ed-zoomf));
+    /* prioridade e o player: a conversa pode sumir atras do teclado.
+       Teto fisico so pra cabecalho+composer continuarem na tela quando
+       palco+teclado nao cabem juntos (paisagem); o video segue em cover,
+       sem faixa preta e sem encolher a largura. */
+    max-height: calc(100dvh - 112px);
     margin-left: calc((100% - min(100%, var(--mx-ed-player-scale))) * var(--mx-ed-player-x) / 100);
   }
   @media (orientation: landscape) and (max-height: 560px) {
