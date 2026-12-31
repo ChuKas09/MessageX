@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>MessageX</title>
 <meta name="theme-color" content="#1b242d">
-<meta name="mx-version" content="10">
+<meta name="mx-version" content="11">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -3865,9 +3865,9 @@ function fitToVisibleArea() {
 if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", fitToVisibleArea);
 }
-$("msgInput").addEventListener("focus", () => setTimeout(fitToVisibleArea, 250));
-$("msgInput").addEventListener("blur", () => { setTimeout(fitToVisibleArea, 250); setTimeout(fitToVisibleArea, 600); });
-window.addEventListener("resize", () => setTimeout(fitToVisibleArea, 100));
+$("msgInput").addEventListener("focus", () => requestAnimationFrame(fitToVisibleArea));
+$("msgInput").addEventListener("blur", () => requestAnimationFrame(fitToVisibleArea));
+window.addEventListener("resize", () => requestAnimationFrame(fitToVisibleArea));
 
 $("msgInput").addEventListener("input", updateMentionMenu);
 $("msgInput").addEventListener("click", updateMentionMenu);
@@ -12163,14 +12163,16 @@ if (typeof module !== "undefined" && module.exports) {
     if (h > fullH) fullH = h;
     /* giro de tela: altura cheia muda de verdade */
     if (Math.abs(window.innerWidth - (apply._w || 0)) > 120) { fullH = h; apply._w = window.innerWidth; }
-    /* quantiza: o teclado anima o visualViewport em dezenas de passos e
-       cada passo redimensionava corpo/palco (player pulando e flicando).
-       Só publica mudança de verdade (>2px). */
-    if (Math.abs(h - (apply._h || 0)) > 2) {
+    /* publica no mesmo frame (apply é chamado via rAF, ver schedule):
+       a quantização >2px da 2.0v matou o flicker mas somava atraso
+       percebido — teclado sobe e o site só sobe meio segundo depois.
+       O palco não redimensiona em loop porque a altura dele é fixa/cheia,
+       não depende mais de --mx-vh animando. */
+    if (Math.abs(h - (apply._h || 0)) > 0.5) {
       apply._h = h;
       document.documentElement.style.setProperty("--mx-vh", h + "px");
     }
-    if (fullH > 0 && Math.abs(fullH - (apply._full || 0)) > 2) {
+    if (fullH > 0 && Math.abs(fullH - (apply._full || 0)) > 0.5) {
       apply._full = fullH;
       document.documentElement.style.setProperty("--mx-full-vh", fullH + "px");
     }
@@ -12179,7 +12181,7 @@ if (typeof module !== "undefined" && module.exports) {
        depois e deixar o pretão onde o teclado estava */
     var vv = window.visualViewport;
     var top = vv ? vv.offsetTop : 0;
-    if (Math.abs(top - (apply._top || 0)) > 1) {
+    if (Math.abs(top - (apply._top || 0)) > 0.5) {
       apply._top = top;
       document.documentElement.style.setProperty("--mx-top", top + "px");
     }
@@ -12240,14 +12242,23 @@ if (typeof module !== "undefined" && module.exports) {
       }, 60);
       return;
     }
-    setTimeout(apply, 80);
+    requestAnimationFrame(apply);
   });
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", apply);
-    window.visualViewport.addEventListener("scroll", apply);
+  /* coalesce por frame: dezenas de eventos da animação do teclado viram
+     uma publicação por frame, no frame seguinte ao evento — sem debounce,
+     sem timer, sem correr atrás do teclado */
+  var rafPending = false;
+  function schedule() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(function () { rafPending = false; apply(); });
   }
-  window.addEventListener("resize", apply);
-  window.addEventListener("orientationchange", function () { setTimeout(apply, 250); });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", schedule);
+    window.visualViewport.addEventListener("scroll", schedule);
+  }
+  window.addEventListener("resize", schedule);
+  window.addEventListener("orientationchange", schedule);
   apply();
   window.__mxKbdGuard = {
     refocuses: function () { return refocuses; },
@@ -12263,15 +12274,19 @@ if (typeof module !== "undefined" && module.exports) {
      Palco: 16:9 de verdade, largura manda, teto de 42% da tela.
      Teclado: palco vira faixa de até 140px. Fundo: camada fixa imóvel. -->
 <style>
-  html { height: 100%; overscroll-behavior: none; }
+  html { height: 100%; overscroll-behavior: none; background: #1b242c; }
   body {
     position: fixed; left: 0; right: 0;
     top: var(--mx-top, 0px); height: var(--mx-vh, 100dvh);
     overflow: hidden; overscroll-behavior: none;
+    /* cor do app, não preto puro: resíduo de área atrás do teclado não
+       vira "espação preto"; e nenhuma transição de altura/top — o app
+       acompanha o teclado no mesmo frame, sem correr atrás */
+    background: #1b242c; transition: none;
   }
   #bgLayer {
     position: fixed; inset: 0; width: auto; height: auto;
-    transform: none; transition: none; z-index: -1;
+    transform: none; transition: none; z-index: -1; background-color: #1b242c;
   }
   #bgImg { position: absolute; inset: 0; width: auto; height: auto; }
   header.dm, .footerRow { flex-shrink: 0; }
@@ -12317,13 +12332,18 @@ if (typeof module !== "undefined" && module.exports) {
   .w2gTabs { order: 1; }
   .w2gMoreWrap { order: 2; margin-left: auto; }
   #w2gBarToggle { order: 2; }
-  .footerRow { z-index: 7; padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px)); }
-  .pill { flex: 1 1 auto; width: 100%; min-width: 0; display: flex; align-items: center; gap: 2px; background: rgba(42,55,66,.94); border-radius: 999px; padding: 4px 6px 4px 4px; }
-  .pill .camCircle { width: 36px; height: 36px; flex-shrink: 0; background: #0095f6; box-shadow: none; }
+  .footerRow { z-index: 7; padding: 8px 10px calc(12px + env(safe-area-inset-bottom, 0px)); transition: none; }
+  .pill { flex: 1 1 auto; width: 100%; min-width: 0; display: flex; align-items: center; gap: 0; background: rgba(42,55,66,.94); border-radius: 999px; padding: 5px 6px 5px 5px; }
+  /* ícones maiores a pedido dele: alvo de toque 40px, desenho 26px */
+  .pill .camCircle { width: 40px; height: 40px; flex-shrink: 0; background: #0095f6; box-shadow: none; }
+  .pill .camCircle svg { width: 24px; height: 24px; }
   .pill input { flex: 1 1 auto; min-width: 60px; font-size: 16px; }
-  .pill .ib { flex-shrink: 0; }
+  .pill .ib { flex-shrink: 0; width: 40px; height: 40px; padding: 0; }
+  .pill .ib svg { width: 26px; height: 26px; }
   .pill #spoilerToggle { display: none; } /* modo fofoca segue no menu + */
-  .pill .sendBtn { width: 36px; height: 36px; flex-shrink: 0; }
+  .pill .sendBtn { width: 40px; height: 40px; flex-shrink: 0; font-size: 18px; }
+  header.dm .back, header.dm .icon { width: 40px; height: 40px; }
+  header.dm .icon svg, header.dm .back svg { width: 22px; height: 22px; }
   .w2gBar input { font-size: 16px; }
   .pill #galleryBtn { cursor: pointer; }
 
@@ -12355,7 +12375,7 @@ if (typeof module !== "undefined" && module.exports) {
     #mxVersionBadge { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
   }
 </style>
-<!-- ===== Selo de versão no cantinho (mx 10 -> 2.0v) ===== -->
+<!-- ===== Selo de versão no cantinho (mx 11 -> 2.1v) ===== -->
 <style>
   #mxVersionBadge {
     position: fixed; right: 8px; bottom: calc(74px + env(safe-area-inset-bottom, 0px));
